@@ -6,7 +6,9 @@ import SwiftUI
 /// The always-visible capsule: glyph · countdown · round dots · pause · expand chevron.
 struct PillView: View {
     @EnvironmentObject var model: AppModel
-    @State private var pulse = false
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _pulse = SwiftUICore.State(wrappedValue: false)
+    private var pulse: Bool { get { _pulse.wrappedValue } nonmutating set { _pulse.wrappedValue = newValue } }
 
     var body: some View {
         let warn = model.isDistracted

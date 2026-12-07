@@ -83,7 +83,9 @@ struct CircleIconButton: View {
     var help: String? = nil
     var action: () -> Void
 
-    @State private var hovering = false
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _hovering = SwiftUICore.State(wrappedValue: false)
+    private var hovering: Bool { get { _hovering.wrappedValue } nonmutating set { _hovering.wrappedValue = newValue } }
 
     var body: some View {
         Button(action: action) {
@@ -109,7 +111,9 @@ struct CapsuleButton: View {
     var height: CGFloat = 36
     var action: () -> Void
 
-    @State private var hovering = false
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _hovering = SwiftUICore.State(wrappedValue: false)
+    private var hovering: Bool { get { _hovering.wrappedValue } nonmutating set { _hovering.wrappedValue = newValue } }
 
     var body: some View {
         Button(action: action) {
@@ -144,7 +148,9 @@ struct PressScaleStyle: ButtonStyle {
 /// Row-style hover highlight for list items.
 struct HoverHighlight: ViewModifier {
     var cornerRadius: CGFloat = 10
-    @State private var hovering = false
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _hovering = SwiftUICore.State(wrappedValue: false)
+    private var hovering: Bool { get { _hovering.wrappedValue } nonmutating set { _hovering.wrappedValue = newValue } }
 
     func body(content: Content) -> some View {
         content

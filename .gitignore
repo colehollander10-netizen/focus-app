@@ -5,3 +5,7 @@ build/
 DerivedData/
 .DS_Store
 overnight.log
+*.app
+dist/
+._*
+*.tar.gz

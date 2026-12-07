@@ -6,7 +6,9 @@ import SwiftUI
 /// Today's totals, a 7-day focus chart, and today's top apps.
 struct StatsTabView: View {
     @EnvironmentObject var model: AppModel
-    @State private var selectedDay: Date?
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _selectedDay = SwiftUICore.State<Date?>(wrappedValue: nil)
+    private var selectedDay: Date? { get { _selectedDay.wrappedValue } nonmutating set { _selectedDay.wrappedValue = newValue } }
 
     var body: some View {
         let summary = model.todaySummary
@@ -30,7 +32,7 @@ struct StatsTabView: View {
                             .font(Theme.rounded(12, .medium).monospacedDigit())
                             .foregroundStyle(Theme.primaryText.opacity(0.8))
                     }
-                    WeekChart(days: days, selectedDay: $selectedDay)
+                    WeekChart(days: days, selectedDay: _selectedDay.binding)
                         .frame(height: 120)
                 }
                 .padding(14)

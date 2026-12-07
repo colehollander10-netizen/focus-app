@@ -6,7 +6,9 @@ import SwiftUI
 /// Local task list: add, check off, reorder (drag), pick the task for the current round.
 struct TasksTabView: View {
     @EnvironmentObject var model: AppModel
-    @State private var draft = ""
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _draft = SwiftUICore.State(wrappedValue: "")
+    private var draft: String { get { _draft.wrappedValue } nonmutating set { _draft.wrappedValue = newValue } }
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
@@ -15,7 +17,7 @@ struct TasksTabView: View {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(Theme.secondaryText)
-                TextField("Add a task and press Return", text: $draft)
+                TextField("Add a task and press Return", text: _draft.binding)
                     .textFieldStyle(.plain)
                     .font(Theme.rounded(13, .medium))
                     .foregroundStyle(Theme.primaryText)
@@ -89,9 +91,15 @@ struct TaskRow: View {
     @EnvironmentObject var model: AppModel
     var item: TaskItem
     var isCurrent: Bool
-    @State private var hovering = false
-    @State private var editing = false
-    @State private var editText = ""
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _hovering = SwiftUICore.State(wrappedValue: false)
+    private var hovering: Bool { get { _hovering.wrappedValue } nonmutating set { _hovering.wrappedValue = newValue } }
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _editing = SwiftUICore.State(wrappedValue: false)
+    private var editing: Bool { get { _editing.wrappedValue } nonmutating set { _editing.wrappedValue = newValue } }
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _editText = SwiftUICore.State(wrappedValue: "")
+    private var editText: String { get { _editText.wrappedValue } nonmutating set { _editText.wrappedValue = newValue } }
     @FocusState private var editFocused: Bool
 
     var body: some View {
@@ -115,7 +123,7 @@ struct TaskRow: View {
             .buttonStyle(PressScaleStyle())
 
             if editing {
-                TextField("Task", text: $editText)
+                TextField("Task", text: _editText.binding)
                     .textFieldStyle(.plain)
                     .font(Theme.rounded(13, .medium))
                     .focused($editFocused)

@@ -51,8 +51,12 @@ struct SettingsView: View {
 
 struct GeneralSettings: View {
     @EnvironmentObject var model: AppModel
-    @State private var launchAtLogin = LaunchAtLogin.isEnabled
-    @State private var launchError: String?
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _launchAtLogin = SwiftUICore.State(wrappedValue: LaunchAtLogin.isEnabled)
+    private var launchAtLogin: Bool { get { _launchAtLogin.wrappedValue } nonmutating set { _launchAtLogin.wrappedValue = newValue } }
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _launchError = SwiftUICore.State<String?>(wrappedValue: nil)
+    private var launchError: String? { get { _launchError.wrappedValue } nonmutating set { _launchError.wrappedValue = newValue } }
 
     var body: some View {
         Form {
@@ -89,7 +93,7 @@ struct GeneralSettings: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
-                Toggle("Launch at login", isOn: $launchAtLogin)
+                Toggle("Launch at login", isOn: _launchAtLogin.binding)
                     .onChange(of: launchAtLogin) { _, enabled in
                         guard enabled != LaunchAtLogin.isEnabled else { return }
                         do {
@@ -203,9 +207,15 @@ struct TrackingSettings: View {
 
 struct CategorySettings: View {
     @EnvironmentObject var model: AppModel
-    @State private var newDomain = ""
-    @State private var newDomainCategory: AppCategory = .distracting
-    @State private var filter = ""
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _newDomain = SwiftUICore.State(wrappedValue: "")
+    private var newDomain: String { get { _newDomain.wrappedValue } nonmutating set { _newDomain.wrappedValue = newValue } }
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _newDomainCategory = SwiftUICore.State<AppCategory>(wrappedValue: .distracting)
+    private var newDomainCategory: AppCategory { get { _newDomainCategory.wrappedValue } nonmutating set { _newDomainCategory.wrappedValue = newValue } }
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _filter = SwiftUICore.State(wrappedValue: "")
+    private var filter: String { get { _filter.wrappedValue } nonmutating set { _filter.wrappedValue = newValue } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -215,10 +225,10 @@ struct CategorySettings: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack {
-                TextField("Add a site, e.g. youtube.com", text: $newDomain)
+                TextField("Add a site, e.g. youtube.com", text: _newDomain.binding)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(addDomain)
-                Picker("", selection: $newDomainCategory) {
+                Picker("", selection: _newDomainCategory.binding) {
                     ForEach(AppCategory.allCases) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
@@ -235,7 +245,7 @@ struct CategorySettings: View {
                 .frame(width: 100)
             }
 
-            TextField("Filter", text: $filter)
+            TextField("Filter", text: _filter.binding)
                 .textFieldStyle(.roundedBorder)
 
             List {
@@ -351,7 +361,9 @@ struct RuleRow: View {
 
 struct DataSettings: View {
     @EnvironmentObject var model: AppModel
-    @State private var confirmDelete = false
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _confirmDelete = SwiftUICore.State(wrappedValue: false)
+    private var confirmDelete: Bool { get { _confirmDelete.wrappedValue } nonmutating set { _confirmDelete.wrappedValue = newValue } }
 
     var body: some View {
         Form {
@@ -376,7 +388,7 @@ struct DataSettings: View {
             }
         }
         .formStyle(.grouped)
-        .confirmationDialog("Delete all focus history?", isPresented: $confirmDelete) {
+        .confirmationDialog("Delete all focus history?", isPresented: _confirmDelete.binding) {
             Button("Delete History", role: .destructive) { model.deleteHistory() }
         } message: {
             Text("This can't be undone.")

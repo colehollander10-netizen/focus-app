@@ -25,7 +25,7 @@ BIN_DIR="$(swift build -c release --show-bin-path)"
 VERSION="1.0"
 BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 
-echo "▸ Assembling $APP…"
+echo "▸ Assembling ${APP}…"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/$APP_NAME" "$APP/Contents/MacOS/$APP_NAME"
@@ -75,7 +75,7 @@ if [[ "${NO_INSTALL:-0}" == "1" ]]; then
   exit 0
 fi
 
-echo "▸ Installing to $INSTALL_DIR…"
+echo "▸ Installing to ${INSTALL_DIR}…"
 mkdir -p "$INSTALL_DIR"
 if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
   osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || true

@@ -199,4 +199,15 @@ final class TimerEngineTests: XCTestCase {
         XCTAssertEqual(c.roundsPerSet, 4)
         XCTAssertTrue(c.autoStartBreaks)
     }
+
+    func testResetPhaseKeepsRoundCounters() {
+        var e = TimerEngine(config: config)
+        e.start(at: t0)
+        e.tick(at: t0 + 100) // into short break, running
+        e.resetPhase()
+        XCTAssertTrue(e.isIdle)
+        XCTAssertEqual(e.phase, .shortBreak)
+        XCTAssertEqual(e.completedRounds, 1)
+        XCTAssertEqual(e.remaining(at: t0 + 5000), 10)
+    }
 }

@@ -1,0 +1,361 @@
+#if canImport(AppKit)
+import AppKit
+import SwiftUI
+import FocusCore
+
+// MARK: - Glass background
+
+/// NSVisualEffectView that stays "active" even when its window isn't key (non-activating panels never are).
+struct VisualEffectBackground: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .hudWindow
+    var cornerRadius: CGFloat
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.isEmphasized = true
+        view.maskImage = Self.mask(cornerRadius: cornerRadius)
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.material = material
+        view.maskImage = Self.mask(cornerRadius: cornerRadius)
+    }
+
+    /// Stretchable rounded-rect mask; the cap insets keep the corners crisp at any size.
+    static func mask(cornerRadius: CGFloat) -> NSImage? {
+        guard cornerRadius > 0 else { return nil }
+        let edge = cornerRadius * 2 + 1
+        let image = NSImage(size: NSSize(width: edge, height: edge), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: cornerRadius, left: cornerRadius, bottom: cornerRadius, right: cornerRadius)
+        image.resizingMode = .stretch
+        return image
+    }
+}
+
+/// Dark translucent surface with a hairline border and soft shadow.
+struct GlassSurface: ViewModifier {
+    var cornerRadius: CGFloat
+    var tint: Color = .clear
+    var borderColor: Color = Theme.hairline
+    var shadow = true
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        content
+            .background(
+                ZStack {
+                    VisualEffectBackground(material: .hudWindow, cornerRadius: cornerRadius)
+                    shape.fill(Color.black.opacity(0.42))
+                    shape.fill(tint)
+                    // Subtle top sheen.
+                    shape.fill(LinearGradient(colors: [Color.white.opacity(0.06), .clear], startPoint: .top, endPoint: .center))
+                }
+                .clipShape(shape)
+            )
+            .overlay(shape.strokeBorder(borderColor, lineWidth: 1))
+            .shadow(color: .black.opacity(shadow ? 0.45 : 0), radius: 18, x: 0, y: 10)
+    }
+}
+
+extension View {
+    func glassSurface(cornerRadius: CGFloat, tint: Color = .clear, border: Color = Theme.hairline, shadow: Bool = true) -> some View {
+        modifier(GlassSurface(cornerRadius: cornerRadius, tint: tint, borderColor: border, shadow: shadow))
+    }
+}
+
+// MARK: - Buttons
+
+/// Circular icon button with hover/press feedback.
+struct CircleIconButton: View {
+    var systemName: String
+    var size: CGFloat = 28
+    var iconSize: CGFloat? = nil
+    var filled = true
+    var foreground: Color = .white
+    var help: String? = nil
+    var action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: iconSize ?? size * 0.42, weight: .semibold))
+                .foregroundStyle(foreground)
+                .frame(width: size, height: size)
+                .background(Circle().fill(filled ? (hovering ? Theme.fillHover : Theme.fill) : (hovering ? Theme.fill : Color.clear)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressScaleStyle())
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hovering = h } }
+        .help(help ?? "")
+    }
+}
+
+/// Capsule button with icon + label.
+struct CapsuleButton: View {
+    var title: String
+    var systemName: String?
+    var prominent = false
+    var tint: Color = .white
+    var height: CGFloat = 36
+    var action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if let systemName {
+                    Image(systemName: systemName).font(.system(size: 11, weight: .bold))
+                }
+                Text(title).font(Theme.rounded(13, .semibold))
+            }
+            .foregroundStyle(prominent ? Color.black : tint)
+            .padding(.horizontal, 14)
+            .frame(height: height)
+            .background(
+                Capsule().fill(prominent ? AnyShapeStyle(tint.opacity(hovering ? 0.88 : 1)) : AnyShapeStyle(hovering ? Theme.fillHover : Theme.fill))
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressScaleStyle())
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hovering = h } }
+    }
+}
+
+struct PressScaleStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// Row-style hover highlight for list items.
+struct HoverHighlight: ViewModifier {
+    var cornerRadius: CGFloat = 10
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(hovering ? Theme.fill : Color.clear))
+            .onHover { h in withAnimation(.easeOut(duration: 0.1)) { hovering = h } }
+    }
+}
+
+extension View {
+    func hoverHighlight(cornerRadius: CGFloat = 10) -> some View { modifier(HoverHighlight(cornerRadius: cornerRadius)) }
+}
+
+// MARK: - Progress
+
+/// Rounds indicator for the pill: ● done, ▬ current (fills with progress), • upcoming.
+struct RoundDots: View {
+    var total: Int
+    var completed: Int
+    var currentProgress: Double
+    var inFocus: Bool
+    var accent: Color
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<max(total, 1), id: \.self) { i in
+                if i < completed {
+                    Circle().fill(Color.white.opacity(0.92)).frame(width: 6, height: 6)
+                } else if i == completed && inFocus {
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.22))
+                        Capsule().fill(Color.white)
+                            .frame(width: max(6, 16 * currentProgress))
+                    }
+                    .frame(width: 16, height: 6)
+                    .clipShape(Capsule())
+                } else {
+                    Circle().fill(Color.white.opacity(0.25)).frame(width: 5, height: 5)
+                }
+            }
+        }
+        .animation(Theme.spring, value: completed)
+    }
+}
+
+/// The panel's segmented bar: done = solid white, current = partially filled, upcoming = dim.
+struct SegmentedProgressBar: View {
+    var total: Int
+    var completed: Int
+    var currentProgress: Double
+    var inFocus: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(0..<max(total, 1), id: \.self) { i in
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.13))
+                        Capsule().fill(Color.white)
+                            .frame(width: geo.size.width * fill(for: i))
+                    }
+                }
+                .frame(height: 6)
+                .clipShape(Capsule())
+            }
+        }
+        .animation(.linear(duration: 0.5), value: currentProgress)
+    }
+
+    private func fill(for i: Int) -> Double {
+        if i < completed { return 1 }
+        if i == completed && inFocus { return min(max(currentProgress, 0), 1) }
+        return 0
+    }
+}
+
+/// Thin horizontal meter.
+struct MeterBar: View {
+    var fraction: Double
+    var color: Color
+    var height: CGFloat = 8
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.10))
+                Capsule().fill(color)
+                    .frame(width: max(fraction > 0 ? height : 0, geo.size.width * min(max(fraction, 0), 1)))
+            }
+        }
+        .frame(height: height)
+        .animation(Theme.spring, value: fraction)
+    }
+}
+
+/// Phase glyph with a progress ring, used in the pill.
+struct PhaseGlyph: View {
+    var phase: Phase
+    var progress: Double
+    var size: CGFloat = 26
+    var warning = false
+
+    var body: some View {
+        let accent = warning ? Theme.warning : Theme.accent(for: phase)
+        ZStack {
+            Circle().stroke(Color.white.opacity(0.14), lineWidth: 2.2)
+            Circle()
+                .trim(from: 0, to: max(0.001, progress))
+                .stroke(accent, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.linear(duration: 0.5), value: progress)
+            Circle()
+                .fill(LinearGradient(colors: [accent, accent.opacity(0.75)], startPoint: .top, endPoint: .bottom))
+                .padding(5)
+            Image(systemName: glyphName)
+                .font(.system(size: size * 0.3, weight: .heavy))
+                .foregroundStyle(.white)
+        }
+        .frame(width: size, height: size)
+    }
+
+    private var glyphName: String {
+        if warning { return "exclamationmark" }
+        switch phase {
+        case .focus: return "bolt.fill"
+        case .shortBreak: return "cup.and.saucer.fill"
+        case .longBreak: return "leaf.fill"
+        }
+    }
+}
+
+// MARK: - App icons
+
+/// Real app icons via NSWorkspace, cached by bundle id.
+@MainActor
+final class AppIconCache {
+    static let shared = AppIconCache()
+    private var cache: [String: NSImage] = [:]
+
+    func icon(for bundleID: String) -> NSImage {
+        if let hit = cache[bundleID] { return hit }
+        let image: NSImage
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            image = NSWorkspace.shared.icon(forFile: url.path)
+        } else {
+            image = NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil) ?? NSImage()
+        }
+        image.size = NSSize(width: 64, height: 64)
+        cache[bundleID] = image
+        return image
+    }
+
+    func appName(for bundleID: String) -> String? {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+        let bundle = Bundle(url: url)
+        let name = bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+            ?? bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String
+        return name ?? url.deletingPathExtension().lastPathComponent
+    }
+}
+
+/// App icon, or for websites a colored monogram tile with the browser icon as a badge.
+struct UsageIcon: View {
+    var key: UsageKey
+    var name: String
+    var size: CGFloat = 22
+
+    var body: some View {
+        if let domain = key.domain {
+            ZStack(alignment: .bottomTrailing) {
+                RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+                    .fill(Self.color(for: domain).gradient)
+                    .frame(width: size, height: size)
+                    .overlay(
+                        Text(String(name.prefix(1)).uppercased())
+                            .font(.system(size: size * 0.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                    )
+                Image(nsImage: AppIconCache.shared.icon(for: key.bundleID))
+                    .resizable()
+                    .frame(width: size * 0.55, height: size * 0.55)
+                    .offset(x: size * 0.18, y: size * 0.18)
+            }
+            .frame(width: size, height: size)
+        } else {
+            Image(nsImage: AppIconCache.shared.icon(for: key.bundleID))
+                .resizable()
+                .interpolation(.high)
+                .frame(width: size, height: size)
+        }
+    }
+
+    static func color(for domain: String) -> Color {
+        let palette: [Color] = [
+            Color(red: 0.35, green: 0.47, blue: 0.95), Color(red: 0.62, green: 0.40, blue: 0.92),
+            Color(red: 0.93, green: 0.36, blue: 0.53), Color(red: 0.20, green: 0.66, blue: 0.80),
+            Color(red: 0.95, green: 0.55, blue: 0.20), Color(red: 0.30, green: 0.70, blue: 0.45),
+            Color(red: 0.45, green: 0.45, blue: 0.50),
+        ]
+        if domain == "x.com" || domain == "twitter.com" { return Color(white: 0.12) }
+        if domain.hasSuffix("vercel.com") { return Color(white: 0.05) }
+        var hash: UInt32 = 5381
+        for byte in domain.utf8 { hash = (hash &* 33) &+ UInt32(byte) }
+        return palette[Int(hash % UInt32(palette.count))]
+    }
+}
+
+/// Small dot used before app rows.
+struct CategoryDot: View {
+    var category: AppCategory
+    var body: some View {
+        Circle().fill(Theme.color(for: category)).frame(width: 7, height: 7)
+    }
+}
+#endif

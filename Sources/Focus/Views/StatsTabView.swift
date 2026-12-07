@@ -1,0 +1,132 @@
+#if canImport(AppKit)
+import Charts
+import FocusCore
+import SwiftUI
+
+/// Today's totals, a 7-day focus chart, and today's top apps.
+struct StatsTabView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var selectedDay: Date?
+
+    var body: some View {
+        let summary = model.todaySummary
+        let days = model.lastSevenDays
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    StatTile(title: "Focus today", value: TimeText.short(summary.focusSeconds))
+                    StatTile(title: "Rounds", value: "\(summary.rounds)")
+                    StatTile(title: "Focused", value: "\(summary.breakdown.percent)%")
+                    StatTile(title: "Streak", value: summary.streakDays == 1 ? "1 day" : "\(summary.streakDays) days")
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Last 7 days")
+                            .font(Theme.rounded(12, .semibold))
+                            .foregroundStyle(Theme.secondaryText)
+                        Spacer()
+                        Text(selectionLabel(days))
+                            .font(Theme.rounded(12, .medium).monospacedDigit())
+                            .foregroundStyle(Theme.primaryText.opacity(0.8))
+                    }
+                    WeekChart(days: days, selectedDay: $selectedDay)
+                        .frame(height: 120)
+                }
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.fill))
+
+                if !summary.topApps.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Top today")
+                            .font(Theme.rounded(12, .semibold))
+                            .foregroundStyle(Theme.secondaryText)
+                            .padding(.horizontal, 4)
+                        let total = summary.topApps.reduce(0) { $0 + $1.seconds }
+                        ForEach(summary.topApps.prefix(4)) { entry in
+                            AppUsageRow(entry: entry, total: total, category: model.category(for: entry.key), isLive: false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func selectionLabel(_ days: [DayStat]) -> String {
+        let total = days.reduce(0) { $0 + $1.focusSeconds }
+        guard let selectedDay, let day = days.first(where: { Calendar.current.isDate($0.day, inSameDayAs: selectedDay) }) else {
+            return "\(TimeText.short(total)) total"
+        }
+        let name = day.day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        return "\(name) · \(TimeText.short(day.focusSeconds)) · \(day.rounds) round\(day.rounds == 1 ? "" : "s")"
+    }
+}
+
+struct WeekChart: View {
+    var days: [DayStat]
+    @Binding var selectedDay: Date?
+
+    var body: some View {
+        Chart(days) { day in
+            BarMark(
+                x: .value("Day", day.day, unit: .day),
+                y: .value("Minutes", day.focusMinutes),
+                width: .ratio(0.5)
+            )
+            .cornerRadius(4)
+            .foregroundStyle(barColor(for: day))
+        }
+        .chartXSelection(value: $selectedDay)
+        .chartXAxis {
+            AxisMarks(values: .stride(by: .day)) { value in
+                AxisValueLabel(format: .dateTime.weekday(.narrow), centered: true)
+                    .foregroundStyle(Theme.tertiaryText)
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                    .foregroundStyle(Color.white.opacity(0.08))
+                AxisValueLabel {
+                    if let minutes = value.as(Double.self) {
+                        Text(minutes >= 60 ? "\(Int(minutes / 60))h" : "\(Int(minutes))m")
+                    }
+                }
+                .foregroundStyle(Theme.tertiaryText)
+            }
+        }
+        .chartYScale(domain: 0...max(30, (days.map(\.focusMinutes).max() ?? 0) * 1.15))
+    }
+
+    private func barColor(for day: DayStat) -> Color {
+        let isToday = Calendar.current.isDateInToday(day.day)
+        if let selectedDay {
+            return Calendar.current.isDate(day.day, inSameDayAs: selectedDay) ? Theme.tomato : Theme.tomato.opacity(0.35)
+        }
+        return isToday ? Theme.tomato : Theme.tomato.opacity(0.55)
+    }
+}
+
+struct StatTile: View {
+    var title: String
+    var value: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(value)
+                .font(Theme.rounded(17, .bold).monospacedDigit())
+                .foregroundStyle(Theme.primaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(title)
+                .font(Theme.rounded(11, .medium))
+                .foregroundStyle(Theme.tertiaryText)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.fill))
+    }
+}
+#endif

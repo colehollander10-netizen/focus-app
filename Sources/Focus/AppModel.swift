@@ -1,0 +1,474 @@
+#if canImport(AppKit)
+import AppKit
+import Combine
+import FocusCore
+import SwiftUI
+
+enum PanelTab: String, CaseIterable, Identifiable {
+    case session, tasks, stats, history
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .session: return "Session"
+        case .tasks: return "Tasks"
+        case .stats: return "Stats"
+        case .history: return "History"
+        }
+    }
+}
+
+/// What the user is looking at right now (for the live row + distraction nudge).
+struct CurrentActivity: Equatable {
+    var key: UsageKey
+    var name: String
+    var category: AppCategory
+}
+
+/// Central app state: timer engine, tracking, tasks, history, settings. Everything UI binds to this.
+@MainActor
+final class AppModel: NSObject, ObservableObject {
+    static let shared = AppModel()
+
+    // Timer
+    @Published private(set) var engine: TimerEngine
+    @Published private(set) var now = Date()
+
+    // Tracking
+    @Published private(set) var roundUsage = UsageLedger()
+    @Published private(set) var sessionUsage = UsageLedger()
+    @Published private(set) var currentActivity: CurrentActivity?
+    @Published private(set) var distraction: DistractionMonitor.Level = .focused
+    @Published private(set) var isAway = false
+    @Published private(set) var deniedBrowsers: [Browser] = []
+
+    // Data
+    @Published var settings: AppSettings {
+        didSet { if settings != oldValue { settingsDidChange(from: oldValue) } }
+    }
+    @Published var tasks: TaskList {
+        didSet { if tasks != oldValue { persistTasks() } }
+    }
+    @Published private(set) var history: [RoundRecord] = []
+
+    // UI
+    @Published var isExpanded = false
+    @Published var selectedTab: PanelTab = .session
+
+    let store: JSONStore
+    private let tracker = ActivityTracker()
+    private let notifier = Notifier()
+    private var sampler = UsageSampler(maxGap: 5)
+    private var monitor = DistractionMonitor()
+    private var categorizer: Categorizer
+    private var sessionStartedAt: Date?
+    private var roundAwaySeconds: TimeInterval = 0
+    private var ticker: Timer?
+    private var lastSampleAt = Date.distantPast
+    private var lastSnapshotAt = Date.distantPast
+    private var bootstrapped = false
+
+    private override init() {
+        let store = JSONStore.applicationSupport()
+        self.store = store
+        let settings = store.load(AppSettings.self, from: StoreFile.settings) ?? AppSettings()
+        self.settings = settings
+        self.tasks = store.load(TaskList.self, from: StoreFile.tasks) ?? TaskList()
+        self.history = store.load([RoundRecord].self, from: StoreFile.history) ?? []
+        self.engine = TimerEngine(config: settings.timer)
+        self.categorizer = settings.categorizer
+        super.init()
+        monitor.threshold = settings.distractionThreshold
+        tracker.browserTrackingEnabled = settings.trackBrowserDomains
+        restoreSnapshot()
+    }
+
+    /// Called once from applicationDidFinishLaunching.
+    func bootstrap() {
+        guard !bootstrapped else { return }
+        bootstrapped = true
+        notifier.requestAuthorization()
+
+        let timer = Timer(timeInterval: 0.5, target: self, selector: #selector(tickTimerFired), userInfo: nil, repeats: true)
+        timer.tolerance = 0.05
+        RunLoop.main.add(timer, forMode: .common)
+        ticker = timer
+
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(self, selector: #selector(systemDidWake), name: NSWorkspace.didWakeNotification, object: nil)
+        ws.addObserver(self, selector: #selector(systemWillSleep), name: NSWorkspace.willSleepNotification, object: nil)
+        ws.addObserver(self, selector: #selector(systemDidWake), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        tick()
+    }
+
+    // MARK: - Derived
+
+    var phase: Phase { engine.phase }
+    var remaining: TimeInterval { engine.remaining(at: now) }
+    var progress: Double { engine.progress(at: now) }
+    var accent: Color { Theme.accent(for: engine.phase) }
+    var rounds: Int { engine.config.rounds }
+    var currentTask: TaskItem? { tasks.currentTask }
+
+    var isDistracted: Bool {
+        if case .distracted = distraction { return true }
+        return false
+    }
+
+    /// "Focus · Round 3 of 4", "Short Break", "Long Break".
+    var headerTitle: String {
+        switch engine.phase {
+        case .focus: return "Focus · Round \(engine.round) of \(rounds)"
+        case .shortBreak: return "Short Break · \(engine.completedRounds) of \(rounds) done"
+        case .longBreak: return "Long Break · Set complete"
+        }
+    }
+
+    var doneText: String { "\(engine.completedRounds) of \(rounds) done" }
+
+    /// "Break at 13:50" / "Focus at 14:05" / "Paused" / "Ready".
+    var nextTransitionText: String {
+        let nextName = engine.nextPhase == .focus ? "Focus" : (engine.nextPhase == .longBreak ? "Long break" : "Break")
+        switch engine.runState {
+        case .running(let deadline):
+            return "\(nextName) at \(Self.clockFormatter.string(from: deadline))"
+        case .paused:
+            return "Paused"
+        case .idle:
+            return "\(nextName) after \(TimeText.short(engine.remaining(at: now)))"
+        }
+    }
+
+    /// Label for the primary action when idle.
+    var startTitle: String {
+        if engine.isFresh { return "Start Focus" }
+        switch engine.phase {
+        case .focus: return "Start Round \(engine.round)"
+        case .shortBreak: return "Start Break"
+        case .longBreak: return "Start Long Break"
+        }
+    }
+
+    /// Today's focus breakdown including the in-progress round.
+    var todayBreakdown: FocusBreakdown {
+        let base = StatsCalculator.usage(of: StatsCalculator.records(history, on: now))
+        var ledger = base
+        ledger.merge(roundUsage)
+        return FocusBreakdown.of(Array(ledger.entries.values), using: categorizer)
+    }
+
+    var todaySummary: StatsSummary {
+        StatsCalculator.summary(records: history, on: now, categorizer: categorizer,
+                                extraUsage: roundUsage, extraFocus: inProgressFocusSeconds, topCount: 5)
+    }
+
+    var lastSevenDays: [DayStat] {
+        var days = StatsCalculator.lastDays(7, records: history, endingAt: now, categorizer: categorizer)
+        if !days.isEmpty { days[days.count - 1].focusSeconds += inProgressFocusSeconds }
+        return days
+    }
+
+    /// Focus seconds in the current (unrecorded) round.
+    var inProgressFocusSeconds: TimeInterval {
+        engine.phase == .focus && !engine.isIdle ? engine.elapsed(at: now) : 0
+    }
+
+    /// Usage to show in the Session tab: this session, or today's if no session has run yet.
+    var sessionEntries: [UsageEntry] { sessionUsage.sorted }
+
+    var sessionBreakdown: FocusBreakdown { FocusBreakdown.of(sessionEntries, using: categorizer) }
+
+    func category(for key: UsageKey) -> AppCategory { categorizer.category(for: key) }
+
+    static let clockFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .none
+        f.timeStyle = .short
+        return f
+    }()
+
+    // MARK: - Commands
+
+    func startOrResume() {
+        let now = Date()
+        if engine.isFresh {
+            sessionUsage.removeAll()
+            sessionStartedAt = now
+        }
+        handle(engine.start(at: now), now: now)
+        commit(now)
+    }
+
+    func togglePause() {
+        let now = Date()
+        if engine.isIdle { startOrResume(); return }
+        engine.togglePause(at: now)
+        sampler.reset()
+        commit(now)
+    }
+
+    func stop() {
+        let now = Date()
+        handle(engine.stop(at: now), now: now)
+        sessionStartedAt = nil
+        monitor.reset()
+        distraction = .focused
+        commit(now)
+    }
+
+    func skip() {
+        let now = Date()
+        handle(engine.skip(at: now), now: now)
+        commit(now)
+    }
+
+    func toggleExpanded() {
+        withAnimation(Theme.spring) { isExpanded.toggle() }
+    }
+
+    func setExpanded(_ expanded: Bool) {
+        guard expanded != isExpanded else { return }
+        withAnimation(Theme.spring) { isExpanded = expanded }
+    }
+
+    /// Classify an app/site from a context menu.
+    func setCategory(_ category: AppCategory, for entry: UsageEntry) {
+        if let domain = entry.key.domain {
+            settings.setRule(.domain(domain, category))
+        } else {
+            settings.setRule(.app(entry.key.bundleID, entry.appName, category))
+        }
+    }
+
+    func retryBrowserPermissions() {
+        tracker.resetDeniedBrowsers()
+        deniedBrowsers = []
+    }
+
+    func deleteHistory() {
+        history.removeAll()
+        persistHistory()
+    }
+
+    func deleteRecord(_ id: UUID) {
+        history.removeAll { $0.id == id }
+        persistHistory()
+    }
+
+    // MARK: - Tick
+
+    @objc private func tickTimerFired() { tick() }
+
+    @objc private func systemDidWake() {
+        sampler.reset()
+        tick()
+    }
+
+    @objc private func systemWillSleep() {
+        sampler.reset()
+        saveSnapshot()
+    }
+
+    private func tick() {
+        let now = Date()
+        self.now = now
+        let events = engine.tick(at: now)
+        if !events.isEmpty {
+            handle(events, now: now)
+            commit(now)
+        }
+        if now.timeIntervalSince(lastSampleAt) >= 0.95 {
+            lastSampleAt = now
+            sampleActivity(now)
+        }
+        if engine.isRunning && now.timeIntervalSince(lastSnapshotAt) > 15 {
+            saveSnapshot()
+        }
+    }
+
+    private func sampleActivity(_ now: Date) {
+        let tracking = settings.trackApps && engine.phase == .focus && engine.isRunning
+        guard tracking else {
+            sampler.reset()
+            if currentActivity != nil { currentActivity = nil }
+            if distraction != .focused { distraction = .focused }
+            if isAway { isAway = false }
+            monitor.reset()
+            return
+        }
+        let dt = sampler.sample(at: now)
+        let away = tracker.idleSeconds() >= settings.idleThreshold
+        if away != isAway { isAway = away }
+
+        guard let sample = tracker.currentSample() else {
+            // Our own UI (settings window) is frontmost: don't count it either way.
+            if currentActivity != nil { currentActivity = nil }
+            return
+        }
+        let category = categorizer.category(for: sample.key)
+        let activity = CurrentActivity(key: sample.key, name: sample.displayName, category: category)
+        if activity != currentActivity { currentActivity = activity }
+
+        if away {
+            roundAwaySeconds += dt
+            monitor.reset()
+            if distraction != .focused { distraction = .focused }
+        } else {
+            roundUsage.add(sample.key, appName: sample.appName, seconds: dt)
+            sessionUsage.add(sample.key, appName: sample.appName, seconds: dt)
+            let level = monitor.update(isDistracting: category == .distracting, at: now)
+            if level != distraction {
+                withAnimation(Theme.quickSpring) { distraction = level }
+            }
+        }
+
+        let denied = tracker.deniedBrowsers
+        if denied != deniedBrowsers { deniedBrowsers = denied }
+    }
+
+    // MARK: - Events
+
+    private func handle(_ events: [EngineEvent], now: Date) {
+        for event in events {
+            switch event {
+            case .phaseStarted(let phase, _, _):
+                if phase == .focus {
+                    roundUsage.removeAll()
+                    roundAwaySeconds = 0
+                    sampler.reset()
+                    monitor.reset()
+                    if sessionStartedAt == nil { sessionStartedAt = now }
+                }
+            case .phaseEnded(let summary):
+                if summary.phase == .focus { recordFocusRound(summary) }
+                if summary.natural { announceEnd(of: summary) }
+            case .phaseReady(let phase, let round):
+                if events.contains(where: { if case .phaseEnded(let s) = $0 { return s.natural } else { return false } }) {
+                    notify(
+                        title: phase == .focus ? "Ready for round \(round)?" : "Time for a break",
+                        body: phase == .focus ? "Press start when you're ready to focus." : "Round complete. Start your \(phase.title.lowercased()) when ready.")
+                }
+            }
+        }
+    }
+
+    private func recordFocusRound(_ summary: PhaseSummary) {
+        defer {
+            roundUsage.removeAll()
+            roundAwaySeconds = 0
+            monitor.reset()
+            distraction = .focused
+        }
+        // Ignore accidental starts.
+        guard summary.elapsed >= 30 || !roundUsage.isEmpty && summary.elapsed >= 10 else { return }
+        let completed = !summary.stopped
+        let record = RoundRecord(
+            startedAt: summary.startedAt, endedAt: summary.endedAt, plannedSeconds: summary.planned,
+            focusSeconds: summary.elapsed, completed: completed, roundIndex: summary.round,
+            taskTitle: tasks.currentTask?.title, usage: roundUsage.sorted, awaySeconds: roundAwaySeconds)
+        history.append(record)
+        persistHistory()
+        if completed { tasks.creditPomodoro() }
+    }
+
+    private func announceEnd(of summary: PhaseSummary) {
+        let next = engine.phase
+        let auto = engine.isRunning
+        if settings.soundsEnabled {
+            Sounds.play(summary.phase == .focus ? settings.focusEndSound : settings.breakEndSound)
+        }
+        guard auto else { return } // phaseReady posts its own notification
+        switch summary.phase {
+        case .focus:
+            let mins = Int((engine.config.duration(for: next) / 60).rounded())
+            notify(
+                title: next == .longBreak ? "Set complete — long break" : "Round \(summary.round) complete",
+                body: "Nice work. Take \(mins) min\(mins == 1 ? "" : "s") to recharge.")
+        case .shortBreak, .longBreak:
+            let task = tasks.currentTask.map { " · \($0.title)" } ?? ""
+            notify(title: "Back to focus", body: "Round \(engine.round) of \(rounds)\(task)")
+        }
+    }
+
+    private func notify(title: String, body: String) {
+        guard settings.notificationsEnabled else { return }
+        notifier.post(title: title, body: body)
+    }
+
+    /// Publish engine changes and persist.
+    private func commit(_ now: Date) {
+        self.now = now
+        saveSnapshot()
+    }
+
+    // MARK: - Settings
+
+    private func settingsDidChange(from old: AppSettings) {
+        if settings.timer != old.timer { engine.updateConfig(settings.timer) }
+        if settings.rules != old.rules { categorizer = settings.categorizer }
+        monitor.threshold = settings.distractionThreshold
+        tracker.browserTrackingEnabled = settings.trackBrowserDomains
+        persistSettings()
+    }
+
+    // MARK: - Persistence
+
+    private func persistSettings() {
+        try? store.save(settings, to: StoreFile.settings)
+    }
+
+    private func persistTasks() {
+        try? store.save(tasks, to: StoreFile.tasks)
+    }
+
+    private func persistHistory() {
+        try? store.save(history, to: StoreFile.history)
+    }
+
+    func saveSnapshot() {
+        lastSnapshotAt = Date()
+        if engine.isFresh && sessionUsage.isEmpty {
+            store.remove(StoreFile.snapshot)
+            return
+        }
+        let snap = SessionSnapshot(engine: engine, roundUsage: roundUsage, sessionUsage: sessionUsage,
+                                   sessionStartedAt: sessionStartedAt, roundAwaySeconds: roundAwaySeconds, savedAt: lastSnapshotAt)
+        try? store.save(snap, to: StoreFile.snapshot)
+    }
+
+    private func restoreSnapshot() {
+        guard let snap = store.load(SessionSnapshot.self, from: StoreFile.snapshot) else { return }
+        var restored = snap.engine
+        restored.updateConfig(settings.timer)
+        let now = Date()
+        // If the app was gone for a long time, don't pretend the timer kept auto-advancing.
+        if case .running(let deadline) = restored.runState, now.timeIntervalSince(deadline) > 10 * 60 {
+            let events = restored.tick(at: now)
+            engine = restored
+            roundUsage = snap.roundUsage
+            sessionUsage = snap.sessionUsage
+            roundAwaySeconds = snap.roundAwaySeconds
+            sessionStartedAt = snap.sessionStartedAt
+            for case .phaseEnded(let summary) in events where summary.phase == .focus {
+                recordFocusRound(summary)
+            }
+            engine.resetPhase()
+            return
+        }
+        engine = restored
+        roundUsage = snap.roundUsage
+        sessionUsage = snap.sessionUsage
+        sessionStartedAt = snap.sessionStartedAt
+        roundAwaySeconds = snap.roundAwaySeconds
+    }
+}
+
+/// Short system sounds for transitions.
+enum Sounds {
+    @MainActor
+    static func play(_ choice: SoundChoice) {
+        guard let sound = NSSound(named: NSSound.Name(choice.rawValue)) else { return }
+        sound.volume = 0.55
+        sound.play()
+    }
+}
+#endif

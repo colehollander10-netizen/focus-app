@@ -224,3 +224,13 @@ public struct TimerEngine: Codable, Equatable, Sendable {
         return events
     }
 }
+
+extension TimerEngine {
+    /// Put the current phase back to "not started" (full length) without changing round counters.
+    /// Used when restoring a stale session so the timer doesn't silently keep running.
+    public mutating func resetPhase() {
+        runState = .idle
+        phaseStartedAt = nil
+        phaseDuration = config.duration(for: phase)
+    }
+}

@@ -48,7 +48,7 @@ final class AppModel: NSObject, ObservableObject {
     @Published var tasks: TaskList {
         didSet { if tasks != oldValue { persistTasks() } }
     }
-    @Published private(set) var history: [RoundRecord] = []
+    @Published private(set) var history: [RoundRecord]
 
     // UI
     @Published var isExpanded = false
@@ -66,6 +66,7 @@ final class AppModel: NSObject, ObservableObject {
     private var lastSampleAt = Date.distantPast
     private var lastSnapshotAt = Date.distantPast
     private var bootstrapped = false
+    private var lastPublishedSecond = -1
 
     private override init() {
         let store = JSONStore.applicationSupport()
@@ -270,7 +271,13 @@ final class AppModel: NSObject, ObservableObject {
 
     private func tick() {
         let now = Date()
-        self.now = now
+        // Publish `now` only when the visible countdown changes (or every 30s), so open views
+        // re-render once a second at most instead of on every 0.5s tick.
+        let shown = TimeText.displaySeconds(engine.remaining(at: now))
+        if shown != lastPublishedSecond || now.timeIntervalSince(self.now) >= 30 {
+            lastPublishedSecond = shown
+            self.now = now
+        }
         let events = engine.tick(at: now)
         if !events.isEmpty {
             handle(events, now: now)
@@ -295,6 +302,8 @@ final class AppModel: NSObject, ObservableObject {
             monitor.reset()
             return
         }
+        let denied = tracker.deniedBrowsers
+        if denied != deniedBrowsers { deniedBrowsers = denied }
         let dt = sampler.sample(at: now)
         let away = tracker.idleSeconds() >= settings.idleThreshold
         if away != isAway { isAway = away }
@@ -320,9 +329,6 @@ final class AppModel: NSObject, ObservableObject {
                 withAnimation(Theme.quickSpring) { distraction = level }
             }
         }
-
-        let denied = tracker.deniedBrowsers
-        if denied != deniedBrowsers { deniedBrowsers = denied }
     }
 
     // MARK: - Events

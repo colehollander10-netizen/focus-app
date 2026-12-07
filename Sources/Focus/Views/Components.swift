@@ -228,10 +228,13 @@ struct MeterBar: View {
 
     var body: some View {
         GeometryReader { geo in
+            let clamped = CGFloat(min(max(fraction, 0), 1))
+            let minWidth: CGFloat = fraction > 0 ? height : 0
+            let width: CGFloat = max(minWidth, geo.size.width * clamped)
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.10))
                 Capsule().fill(color)
-                    .frame(width: max(fraction > 0 ? height : 0, geo.size.width * min(max(fraction, 0), 1)))
+                    .frame(width: width)
             }
         }
         .frame(height: height)

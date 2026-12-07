@@ -191,10 +191,12 @@ final class PanelController: NSObject {
 
     private func installKeyMonitor() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            MainActor.assumeIsolated { () -> NSEvent? in
-                guard let self else { return event }
-                return self.handleKey(event)
+            // Local monitors run on the main thread. Return a Bool (Sendable) out of the isolated scope.
+            let swallow = MainActor.assumeIsolated { () -> Bool in
+                guard let self else { return false }
+                return self.handleKey(event) == nil
             }
+            return swallow ? nil : event
         }
     }
 

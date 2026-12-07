@@ -64,10 +64,10 @@ struct MenuBarLabel: View {
         if model.engine.isFresh {
             Image(systemName: "timer")
         } else {
-            HStack(spacing: 4) {
-                Image(systemName: model.engine.phase == .focus ? "bolt.fill" : "cup.and.saucer.fill")
-                Text(TimeText.clock(model.remaining)).monospacedDigit()
-            }
+            // A single Text: MenuBarExtra labels sometimes drop all but the first view of an HStack.
+            let icon = model.engine.phase == .focus ? "bolt.fill" : "cup.and.saucer.fill"
+            Text("\(Image(systemName: icon)) \(TimeText.clock(model.remaining))")
+                .monospacedDigit()
         }
     }
 }

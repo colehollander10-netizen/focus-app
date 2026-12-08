@@ -28,9 +28,6 @@ struct TaskSlot: View {
 
     private var activeTask: some View {
         HStack(spacing: 8) {
-            Image(systemName: "scope")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(model.accent)
             if let task = model.currentTask {
                 Text(task.title)
                     .font(Theme.text(14, .medium))
@@ -54,9 +51,10 @@ struct TaskSlot: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
         .frame(maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(model.accent.opacity(0.10)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.fill))
     }
 
     private var upNext: some View {
@@ -94,7 +92,7 @@ struct IntentionField: View {
         HStack(spacing: 8) {
             Image(systemName: "scope")
                 .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(focused ? model.accent : Theme.tertiaryText)
+                .foregroundStyle(focused ? Theme.secondaryText : Theme.tertiaryText)
             TextField("What are you working on?", text: _draft.binding)
                 .textFieldStyle(.plain)
                 .font(Theme.text(14, .medium))
@@ -115,7 +113,7 @@ struct IntentionField: View {
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.fill))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(focused ? model.accent.opacity(0.6) : Theme.hairline))
+                .strokeBorder(focused ? Color.white.opacity(0.28) : Theme.hairline))
         .animation(Theme.quickSpring, value: focused)
         .onAppear {
             draft = model.currentTask?.title ?? ""

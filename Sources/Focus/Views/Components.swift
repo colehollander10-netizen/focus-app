@@ -326,7 +326,7 @@ final class AppIconCache {
     }
 }
 
-/// App icon, or for websites a colored monogram tile with the browser icon as a badge.
+/// App icon, or for websites the site's logo (a colored monogram until it loads).
 struct UsageIcon: View {
     var key: UsageKey
     var name: String
@@ -335,16 +335,7 @@ struct UsageIcon: View {
 
     var body: some View {
         if let domain = key.domain {
-            ZStack(alignment: .bottomTrailing) {
-                siteTile(domain)
-                Image(nsImage: AppIconCache.shared.icon(for: key.bundleID))
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: size * 0.5, height: size * 0.5)
-                    .shadow(color: .black.opacity(0.45), radius: 1.5, y: 0.5)
-                    .offset(x: size * 0.2, y: size * 0.2)
-            }
-            .frame(width: size, height: size)
+            siteTile(domain)
         } else {
             Image(nsImage: AppIconCache.shared.icon(for: key.bundleID))
                 .resizable()

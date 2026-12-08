@@ -88,9 +88,8 @@ final class MenuBarController: NSObject {
             .sink { [weak self] text in self?.statusItem.button?.toolTip = text }
             .store(in: &cancellables)
 
-        model.$nudgeStage
-            .combineLatest(model.$recap)
-            .map { stage, recap in stage >= .callout || recap != nil }
+        Publishers.CombineLatest3(model.$nudgeStage, model.$recap, model.$dayWrap)
+            .map { stage, recap, wrap in stage >= .callout || recap != nil || wrap != nil }
             .removeDuplicates()
             .sink { [weak self] show in self?.nudgeChanged(show) }
             .store(in: &cancellables)
@@ -135,7 +134,7 @@ final class MenuBarController: NSObject {
     private func showContextMenu() {
         let menu = NSMenu()
         let engine = model.engine
-        menu.addItem(withTitle: "\(engine.phase.emoji) \(model.headerTitle)", action: nil, keyEquivalent: "").isEnabled = false
+        menu.addItem(withTitle: model.headerTitle, action: nil, keyEquivalent: "").isEnabled = false
         menu.addItem(.separator())
         if engine.isIdle {
             menu.addItem(item(model.startTitle) { $0.startOrResume() })
@@ -146,6 +145,9 @@ final class MenuBarController: NSObject {
         let stop = item("Stop") { $0.stop() }
         stop.isEnabled = !engine.isFresh
         menu.addItem(stop)
+        let endDay = item("End Day") { $0.endDay() }
+        endDay.isEnabled = model.canEndDay
+        menu.addItem(endDay)
         menu.addItem(.separator())
         menu.addItem(item("Settings…") { _ in SettingsWindowController.shared.show() })
         menu.addItem(.separator())
@@ -301,7 +303,8 @@ final class MenuBarController: NSObject {
         } else {
             nudgeHideTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 350_000_000)
-                guard let self, !Task.isCancelled, self.model.nudgeStage < .callout, self.model.recap == nil else { return }
+                guard let self, !Task.isCancelled, self.model.nudgeStage < .callout,
+                      self.model.recap == nil, self.model.dayWrap == nil else { return }
                 self.nudgePanel.orderOut(nil)
             }
         }
@@ -321,6 +324,9 @@ final class MenuBarController: NSObject {
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.model.isExpanded else { return }
+                // macOS can report a click on our own menu bar item as outside. That click already toggles
+                // the panel on mouse-up; closing here too would reopen it, so the panel would never close.
+                if !self.pillMode, self.statusItemRect.contains(NSEvent.mouseLocation) { return }
                 self.model.setExpanded(false)
             }
         }

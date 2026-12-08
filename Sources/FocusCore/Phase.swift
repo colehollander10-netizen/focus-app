@@ -15,14 +15,6 @@ public enum Phase: String, Codable, Sendable, CaseIterable {
         case .longBreak: return "Long Break"
         }
     }
-
-    public var emoji: String {
-        switch self {
-        case .focus: return "🍅"
-        case .shortBreak: return "☕️"
-        case .longBreak: return "🌿"
-        }
-    }
 }
 
 /// Durations and auto-advance behaviour for the timer engine.

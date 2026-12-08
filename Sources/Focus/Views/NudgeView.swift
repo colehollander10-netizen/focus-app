@@ -16,6 +16,9 @@ struct NudgeRootView: View {
             } else if let recap = model.recap {
                 RecapView(recap: recap)
                     .transition(.move(edge: .top).combined(with: .opacity))
+            } else if let wrap = model.dayWrap {
+                DayWrapView(wrap: wrap)
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .padding(.horizontal, Theme.shadowInset)
@@ -34,6 +37,87 @@ struct NudgeRootView: View {
         .environment(\.colorScheme, .dark)
         .animation(Theme.spring, value: model.nudgeStage >= .callout)
         .animation(Theme.spring, value: model.recap)
+        .animation(Theme.spring, value: model.dayWrap)
+    }
+}
+
+/// End-of-day card: what today added up to. Stays until dismissed.
+struct DayWrapView: View {
+    @EnvironmentObject var model: AppModel
+    var wrap: DayWrap
+
+    private static let indigo = Color(red: 0.55, green: 0.52, blue: 1.0)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 12) {
+                ZStack {
+                    Circle().fill(Self.indigo.opacity(0.2))
+                    Image(systemName: "moon.stars.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(Self.indigo)
+                }
+                .frame(width: 38, height: 38)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(wrap.focusSeconds > 0 ? "That's a wrap." : "Nothing logged today.")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Theme.primaryText)
+                    Text(subtitle)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                Spacer(minLength: 0)
+            }
+
+            if wrap.focusSeconds > 0 {
+                HStack(spacing: 8) {
+                    stat(TimeText.short(wrap.focusSeconds), "focused")
+                    stat("\(wrap.rounds)", wrap.rounds == 1 ? "round" : "rounds")
+                    stat(wrap.percent.map { "\($0)%" } ?? "–", "on task")
+                    stat("\(wrap.tasksDone)", wrap.tasksDone == 1 ? "task done" : "tasks done")
+                }
+            }
+
+            HStack(spacing: 8) {
+                CapsuleButton(title: "Done for today", prominent: true, height: 32) { model.dismissDayWrap() }
+                if wrap.focusSeconds > 0 {
+                    CapsuleButton(title: "See stats", height: 32) {
+                        model.dismissDayWrap()
+                        model.selectedTab = .stats
+                        model.setExpanded(true)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(16)
+        .frame(width: 400)
+        .glassSurface(cornerRadius: 22, tint: Self.indigo.opacity(0.12), border: Self.indigo.opacity(0.35))
+    }
+
+    private var subtitle: String {
+        if wrap.focusSeconds == 0 { return "Your timer is reset for tomorrow." }
+        if let top = wrap.topAppName { return "Mostly in \(top). Your timer is reset for tomorrow." }
+        return "Your timer is reset for tomorrow."
+    }
+
+    private func stat(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value)
+                .font(.system(size: 17, weight: .bold).monospacedDigit())
+                .foregroundStyle(Theme.primaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(label)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.tertiaryText)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
     }
 }
 

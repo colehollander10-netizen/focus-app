@@ -37,8 +37,7 @@ struct SessionTabView: View {
                                 AppUsageRow(
                                     entry: entry,
                                     total: total,
-                                    category: model.category(for: entry.key),
-                                    isLive: model.currentActivity?.key == entry.key && !model.isAway)
+                                    category: model.category(for: entry.key))
                             }
                             if !groups.other.isEmpty {
                                 OtherUsageRow(entries: groups.other, total: total)
@@ -119,7 +118,6 @@ struct AppUsageRow: View {
     var entry: UsageEntry
     var total: TimeInterval
     var category: AppCategory
-    var isLive: Bool
 
     var body: some View {
         HStack(spacing: 10) {
@@ -129,12 +127,6 @@ struct AppUsageRow: View {
                 .font(Theme.text(13, .medium))
                 .foregroundStyle(Theme.primaryText)
                 .lineLimit(1)
-            if isLive {
-                Circle()
-                    .fill(Theme.accent(for: .focus))
-                    .frame(width: 5, height: 5)
-                    .help("Using now")
-            }
             Spacer(minLength: 8)
             Text(TimeText.short(entry.seconds))
                 .font(Theme.text(12.5, .medium).monospacedDigit())
@@ -242,7 +234,7 @@ struct OtherUsageRow: View {
             if expanded {
                 VStack(spacing: 0) {
                     ForEach(entries) { entry in
-                        AppUsageRow(entry: entry, total: total, category: model.category(for: entry.key), isLive: false)
+                        AppUsageRow(entry: entry, total: total, category: model.category(for: entry.key))
                     }
                 }
                 .padding(.leading, 14)

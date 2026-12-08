@@ -142,9 +142,11 @@ struct TaskRow: View {
             Spacer(minLength: 6)
 
             if item.pomodoros > 0 {
-                Text("🍅 \(item.pomodoros)")
+                Label("\(item.pomodoros)", systemImage: "timer")
+                    .labelStyle(.titleAndIcon)
                     .font(Theme.text(11, .medium).monospacedDigit())
                     .foregroundStyle(Theme.secondaryText)
+                    .help("\(item.pomodoros) round\(item.pomodoros == 1 ? "" : "s") spent on this")
             }
 
             if hovering && !item.isDone && !isCurrent {

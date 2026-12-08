@@ -5,6 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Standalone settings window (a SwiftUI `Settings` scene can't be opened reliably from an LSUIElement app on macOS 14+).
+/// Dark glass, like the panel: transparent title bar, the content runs under it.
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     static let shared = SettingsWindowController()
@@ -13,12 +14,18 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     func show() {
         if window == nil {
             let hosting = NSHostingController(rootView: SettingsView().environmentObject(AppModel.shared))
+            hosting.sizingOptions = []
             let window = NSWindow(contentViewController: hosting)
             window.title = "Focus Settings"
-            window.styleMask = [.titled, .closable, .miniaturizable]
-            window.titlebarAppearsTransparent = false
+            window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.isMovableByWindowBackground = true
             window.isReleasedWhenClosed = false
-            window.setContentSize(NSSize(width: 600, height: 560))
+            window.setContentSize(NSSize(width: SettingsMetrics.width, height: SettingsMetrics.height))
             window.center()
             window.delegate = self
             self.window = window
@@ -30,20 +37,368 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-struct SettingsView: View {
-    var body: some View {
-        TabView {
-            GeneralSettings()
-                .tabItem { Label("General", systemImage: "gearshape") }
-            TrackingSettings()
-                .tabItem { Label("Tracking", systemImage: "eye") }
-            CategorySettings()
-                .tabItem { Label("Apps & Sites", systemImage: "square.grid.2x2") }
-            DataSettings()
-                .tabItem { Label("Data", systemImage: "externaldrive") }
+enum SettingsMetrics {
+    static let width: CGFloat = 720
+    static let height: CGFloat = 560
+    static let sidebarWidth: CGFloat = 190
+}
+
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case general, tracking, apps, data
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: return "General"
+        case .tracking: return "Tracking"
+        case .apps: return "Apps & Sites"
+        case .data: return "Data"
         }
-        .padding(12)
-        .frame(width: 600, height: 560)
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: return "slider.horizontal.3"
+        case .tracking: return "eye"
+        case .apps: return "square.grid.2x2"
+        case .data: return "externaldrive"
+        }
+    }
+}
+
+struct SettingsView: View {
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _page = SwiftUICore.State(wrappedValue: SettingsPage.general)
+    private var page: SettingsPage { get { _page.wrappedValue } nonmutating set { _page.wrappedValue = newValue } }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar
+            Rectangle().fill(Theme.hairline).frame(width: 0.5)
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(page.title)
+                        .font(Theme.text(22, .bold))
+                        .foregroundStyle(Theme.primaryText)
+                        .padding(.bottom, 18)
+                    Group {
+                        switch page {
+                        case .general: GeneralSettings()
+                        case .tracking: TrackingSettings()
+                        case .apps: CategorySettings()
+                        case .data: DataSettings()
+                        }
+                    }
+                    .id(page)
+                    .transition(.opacity)
+                }
+                .padding(.horizontal, 32)
+                .padding(.top, 44)
+                .padding(.bottom, 32)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(width: SettingsMetrics.width, height: SettingsMetrics.height)
+        .background(SettingsBackground())
+        .environment(\.colorScheme, .dark)
+        .animation(Theme.quickSpring, value: page)
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(SettingsPage.allCases) { item in
+                SidebarItem(page: item, selected: item == page) { page = item }
+            }
+            Spacer()
+            Text("Focus \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")")
+                .font(Theme.text(11, .medium))
+                .foregroundStyle(Theme.tertiaryText)
+                .padding(.horizontal, 12)
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 52) // clears the window buttons
+        .padding(.bottom, 16)
+        .frame(width: SettingsMetrics.sidebarWidth, alignment: .leading)
+        .frame(maxHeight: .infinity)
+        .background(Color.black.opacity(0.18))
+    }
+}
+
+/// Window background: the same dark blurred glass as the panel, without the rounded mask.
+private struct SettingsBackground: View {
+    var body: some View {
+        ZStack {
+            VisualEffectBackground(material: .hudWindow, cornerRadius: 0)
+            LinearGradient(
+                colors: [Color(white: 0.13).opacity(0.86), Color(white: 0.08).opacity(0.92)],
+                startPoint: .top, endPoint: .bottom)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+private struct SidebarItem: View {
+    var page: SettingsPage
+    var selected: Bool
+    var action: () -> Void
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _hovering = SwiftUICore.State(wrappedValue: false)
+    private var hovering: Bool { get { _hovering.wrappedValue } nonmutating set { _hovering.wrappedValue = newValue } }
+
+    init(page: SettingsPage, selected: Bool, action: @escaping () -> Void) {
+        self.page = page
+        self.selected = selected
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: page.symbol)
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 18)
+                Text(page.title)
+                    .font(Theme.text(13, .medium))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(selected ? Theme.primaryText : Theme.secondaryText)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(selected ? Color.white.opacity(0.12) : (hovering ? Color.white.opacity(0.05) : .clear))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { h in withAnimation(.easeOut(duration: 0.1)) { hovering = h } }
+    }
+}
+
+// MARK: - Building blocks
+
+/// A titled group of rows on a soft card, like the panel's cards.
+struct SettingsSection<Content: View>: View {
+    var title: String?
+    var footer: String?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
+                Text(title.uppercased())
+                    .font(Theme.text(11, .semibold))
+                    .kerning(0.6)
+                    .foregroundStyle(Theme.tertiaryText)
+                    .padding(.horizontal, 4)
+            }
+            VStack(spacing: 0) { content }
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.05)))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.5))
+            if let footer {
+                Text(footer)
+                    .font(Theme.text(11.5))
+                    .foregroundStyle(Theme.tertiaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+            }
+        }
+        .padding(.bottom, 22)
+    }
+}
+
+/// One row: label (and optional detail) on the left, a control on the right.
+struct SettingsRow<Trailing: View>: View {
+    var title: String
+    var detail: String?
+    var divider = true
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(Theme.text(13, .medium))
+                        .foregroundStyle(Theme.primaryText)
+                    if let detail {
+                        Text(detail)
+                            .font(Theme.text(11.5))
+                            .foregroundStyle(Theme.tertiaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 12)
+                trailing
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(minHeight: 44)
+            if divider {
+                Rectangle().fill(Theme.hairline).frame(height: 0.5).padding(.leading, 14)
+            }
+        }
+    }
+}
+
+struct ToggleRow: View {
+    var title: String
+    var detail: String?
+    @Binding var isOn: Bool
+    var divider = true
+
+    var body: some View {
+        SettingsRow(title: title, detail: detail, divider: divider) {
+            Toggle("", isOn: $isOn)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .labelsHidden()
+                .tint(Theme.focusGreen)
+        }
+    }
+}
+
+/// "–  25 min  +" capsule.
+struct ValueStepper: View {
+    @Binding var value: Int
+    var range: ClosedRange<Int>
+    var step = 1
+    var label: (Int) -> String
+
+    var body: some View {
+        HStack(spacing: 0) {
+            button("minus", enabled: value > range.lowerBound) { value = max(range.lowerBound, value - step) }
+            Text(label(value))
+                .font(Theme.text(12.5, .semibold).monospacedDigit())
+                .foregroundStyle(Theme.primaryText)
+                .frame(minWidth: 64)
+                .contentTransition(.numericText())
+                .animation(.snappy(duration: 0.2), value: value)
+            button("plus", enabled: value < range.upperBound) { value = min(range.upperBound, value + step) }
+        }
+        .frame(height: 28)
+        .background(Capsule().fill(Color.white.opacity(0.08)))
+        .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 0.5))
+    }
+
+    private func button(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .bold))
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScaleStyle())
+        .foregroundStyle(enabled ? Theme.secondaryText : Theme.tertiaryText.opacity(0.5))
+        .disabled(!enabled)
+    }
+}
+
+/// Small capsule segmented control, the same look as the panel's tab bar.
+struct CapsuleSegmented<Value: Hashable & Identifiable>: View {
+    var options: [Value]
+    @Binding var selection: Value
+    var title: (Value) -> String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options) { option in
+                Button {
+                    withAnimation(Theme.quickSpring) { selection = option }
+                } label: {
+                    Text(title(option))
+                        .font(Theme.text(12, .semibold))
+                        .foregroundStyle(selection == option ? Theme.primaryText : Theme.secondaryText)
+                        .padding(.horizontal, 12)
+                        .frame(height: 24)
+                        .background(Capsule().fill(selection == option ? Color.white.opacity(0.16) : .clear))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(Capsule().fill(Color.black.opacity(0.25)))
+        .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 0.5))
+    }
+}
+
+/// Compact pop-up menu that shows the current value and a chevron, in a capsule.
+struct CapsuleMenu<Value: Hashable & Identifiable>: View {
+    var options: [Value]
+    @Binding var selection: Value
+    var title: (Value) -> String
+    var dot: ((Value) -> Color)? = nil
+
+    var body: some View {
+        Menu {
+            ForEach(options) { option in
+                Button {
+                    selection = option
+                } label: {
+                    if option == selection { Label(title(option), systemImage: "checkmark") } else { Text(title(option)) }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                if let dot { Circle().fill(dot(selection)).frame(width: 6, height: 6) }
+                Text(title(selection))
+                    .font(Theme.text(12, .semibold))
+                    .foregroundStyle(Theme.primaryText)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Theme.tertiaryText)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(Capsule().fill(Color.white.opacity(0.08)))
+            .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 0.5))
+            .contentShape(Capsule())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+}
+
+/// Plain text field on a dark rounded fill.
+struct SettingsTextField: View {
+    var placeholder: String
+    @Binding var text: String
+    var systemImage: String?
+    var onSubmit: () -> Void = {}
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.tertiaryText)
+            }
+            TextField(placeholder, text: $text)
+                .textFieldStyle(.plain)
+                .font(Theme.text(13))
+                .foregroundStyle(Theme.primaryText)
+                .onSubmit(onSubmit)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 32)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.5))
+    }
+}
+
+/// Orange inline note under a control.
+private struct WarningNote: View {
+    var text: String
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .font(Theme.text(11.5, .medium))
+            .foregroundStyle(Theme.warning)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -59,41 +414,47 @@ struct GeneralSettings: View {
     private var launchError: String? { get { _launchError.wrappedValue } nonmutating set { _launchError.wrappedValue = newValue } }
 
     var body: some View {
-        Form {
-            Section("Timer") {
-                MinutesStepper(title: "Focus", seconds: $model.settings.timer.focusDuration, range: 1...180)
-                MinutesStepper(title: "Short break", seconds: $model.settings.timer.shortBreakDuration, range: 1...60)
-                MinutesStepper(title: "Long break", seconds: $model.settings.timer.longBreakDuration, range: 1...90)
-                Stepper(value: $model.settings.timer.roundsPerSet, in: 1...12) {
-                    LabeledContent("Rounds before long break", value: "\(model.settings.timer.roundsPerSet)")
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsSection(title: "Timer") {
+                SettingsRow(title: "Focus") {
+                    ValueStepper(value: minutes($model.settings.timer.focusDuration, 1...180), range: 1...180, label: Self.min)
                 }
-                Toggle("Start breaks automatically", isOn: $model.settings.timer.autoStartBreaks)
-                Toggle("Start next focus round automatically", isOn: $model.settings.timer.autoStartFocus)
+                SettingsRow(title: "Short break") {
+                    ValueStepper(value: minutes($model.settings.timer.shortBreakDuration, 1...60), range: 1...60, label: Self.min)
+                }
+                SettingsRow(title: "Long break") {
+                    ValueStepper(value: minutes($model.settings.timer.longBreakDuration, 1...90), range: 1...90, label: Self.min)
+                }
+                SettingsRow(title: "Rounds before a long break") {
+                    ValueStepper(value: $model.settings.timer.roundsPerSet, range: 1...12) { "\($0)" }
+                }
+                ToggleRow(title: "Start breaks automatically", isOn: $model.settings.timer.autoStartBreaks)
+                ToggleRow(title: "Start the next round automatically", isOn: $model.settings.timer.autoStartFocus, divider: false)
             }
 
-            Section("Alerts") {
-                Toggle("Notifications at transitions", isOn: $model.settings.notificationsEnabled)
-                Toggle("Play sounds", isOn: $model.settings.soundsEnabled)
+            SettingsSection(title: "Alerts") {
+                ToggleRow(title: "Notifications", detail: "A banner when a round or break ends.", isOn: $model.settings.notificationsEnabled)
+                ToggleRow(title: "Sounds", isOn: $model.settings.soundsEnabled, divider: model.settings.soundsEnabled)
                 if model.settings.soundsEnabled {
-                    SoundPicker(title: "Focus round ends", selection: $model.settings.focusEndSound)
-                    SoundPicker(title: "Break ends", selection: $model.settings.breakEndSound)
+                    SettingsRow(title: "Round ends") { SoundPicker(selection: $model.settings.focusEndSound) }
+                    SettingsRow(title: "Break ends", divider: false) { SoundPicker(selection: $model.settings.breakEndSound) }
                 }
             }
 
-            Section("Display") {
-                Picker("Show Focus in", selection: $model.settings.displayMode) {
-                    ForEach(DisplayMode.allCases) { Text($0.title).tag($0) }
+            SettingsSection(title: "Appearance") {
+                SettingsRow(title: "Show Focus in") {
+                    CapsuleSegmented(options: DisplayMode.allCases, selection: $model.settings.displayMode) { $0.title }
                 }
-                .pickerStyle(.segmented)
-                Picker("Open Focus shortcut", selection: $model.settings.hotKey) {
-                    ForEach(HotKeyPreset.allCases) { Text($0.title).tag($0) }
+                SettingsRow(title: "Open Focus", detail: "Shortcut from anywhere.", divider: HotKeyCenter.shared.registrationFailed) {
+                    CapsuleMenu(options: HotKeyPreset.allCases, selection: $model.settings.hotKey) { $0.title }
                 }
                 if HotKeyCenter.shared.registrationFailed {
-                    Text("That shortcut is taken by another app. Pick a different one.")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
+                    WarningNote(text: "Another app already uses that shortcut. Pick a different one.")
                 }
-                Toggle("Launch at login", isOn: _launchAtLogin.binding)
+            }
+
+            SettingsSection(title: "Startup") {
+                ToggleRow(title: "Open at login", isOn: _launchAtLogin.binding, divider: launchError != nil)
                     .onChange(of: launchAtLogin) { _, enabled in
                         guard enabled != LaunchAtLogin.isEnabled else { return }
                         do {
@@ -101,50 +462,33 @@ struct GeneralSettings: View {
                             launchError = LaunchAtLogin.requiresApproval
                                 ? "Approve Focus in System Settings › General › Login Items." : nil
                         } catch {
-                            launchError = "Couldn't change login item: \(error.localizedDescription). Run Focus from Focus.app (scripts/make-app.sh)."
+                            launchError = "Couldn't change the login item: \(error.localizedDescription)"
                             launchAtLogin = LaunchAtLogin.isEnabled
                         }
                     }
-                if let launchError {
-                    Text(launchError).font(.caption).foregroundStyle(.orange)
-                }
+                if let launchError { WarningNote(text: launchError) }
             }
         }
-        .formStyle(.grouped)
     }
-}
 
-struct MinutesStepper: View {
-    var title: String
-    @Binding var seconds: TimeInterval
-    var range: ClosedRange<Int>
+    static func min(_ value: Int) -> String { "\(value) min" }
 
-    var body: some View {
-        let minutes = Binding<Int>(
-            get: { Int((seconds / 60).rounded()) },
-            set: { seconds = TimeInterval(min(max($0, range.lowerBound), range.upperBound) * 60) })
-        Stepper(value: minutes, in: range) {
-            LabeledContent(title, value: "\(minutes.wrappedValue) min")
-        }
+    private func minutes(_ seconds: Binding<TimeInterval>, _ range: ClosedRange<Int>) -> Binding<Int> {
+        Binding(
+            get: { Int((seconds.wrappedValue / 60).rounded()) },
+            set: { seconds.wrappedValue = TimeInterval(Swift.min(Swift.max($0, range.lowerBound), range.upperBound) * 60) })
     }
 }
 
 struct SoundPicker: View {
-    var title: String
     @Binding var selection: SoundChoice
 
     var body: some View {
-        HStack {
-            Picker(title, selection: $selection) {
-                ForEach(SoundChoice.allCases) { Text($0.rawValue).tag($0) }
-            }
-            Button {
+        HStack(spacing: 6) {
+            CircleIconButton(systemName: "play.fill", size: 26, iconSize: 9, help: "Preview") {
                 Sounds.play(selection)
-            } label: {
-                Image(systemName: "speaker.wave.2.fill")
             }
-            .buttonStyle(.borderless)
-            .help("Preview")
+            CapsuleMenu(options: SoundChoice.allCases, selection: $selection) { $0.rawValue }
         }
     }
 }
@@ -155,21 +499,23 @@ struct TrackingSettings: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        Form {
-            Section {
-                Toggle("Track apps during focus rounds", isOn: $model.settings.trackApps)
-                Toggle("Track website domains in browsers", isOn: $model.settings.trackBrowserDomains)
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsSection(title: "Tracking", footer: "Everything stays on this Mac, in ~/Library/Application Support/Focus.") {
+                ToggleRow(title: "Track apps during focus rounds", isOn: $model.settings.trackApps)
+                ToggleRow(
+                    title: "Track websites",
+                    detail: "Reads the active tab's address in Dia, Safari, Chrome, Arc, Brave, Edge and Vivaldi. Only the domain is stored.",
+                    isOn: $model.settings.trackBrowserDomains,
+                    divider: !model.deniedBrowsers.isEmpty)
                     .disabled(!model.settings.trackApps)
-                Text("Reads the active tab's address in Dia, Safari, Chrome, Arc, Brave, Edge and Vivaldi via AppleScript. macOS asks once per browser for Automation permission. Only the domain is stored.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .opacity(model.settings.trackApps ? 1 : 0.45)
                 if !model.deniedBrowsers.isEmpty {
-                    HStack {
-                        Text("Permission denied for \(model.deniedBrowsers.map(\.displayName).joined(separator: ", ")).")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                        Spacer()
-                        Button("Open Automation Settings") {
+                    SettingsRow(
+                        title: "Permission needed",
+                        detail: "Focus can't read tabs in \(model.deniedBrowsers.map(\.displayName).joined(separator: ", ")).",
+                        divider: false
+                    ) {
+                        CapsuleButton(title: "Open Settings", height: 28) {
                             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
                                 NSWorkspace.shared.open(url)
                             }
@@ -177,39 +523,41 @@ struct TrackingSettings: View {
                         }
                     }
                 }
-            } header: {
-                Text("Tracking")
-            } footer: {
-                Text("Everything stays on this Mac in ~/Library/Application Support/Focus.")
             }
 
-            Section {
-                Stepper(value: $model.settings.distractionThreshold, in: 5...300, step: 5) {
-                    LabeledContent("Call me out after", value: "\(Int(model.settings.distractionThreshold))s on a distracting app or site")
+            SettingsSection(
+                title: "Distractions",
+                footer: "The timer turns orange as soon as you open a distracting app or site. After the delay a callout drops down. At three times the delay it turns red and shakes."
+            ) {
+                SettingsRow(title: "Call me out after") {
+                    ValueStepper(value: seconds($model.settings.distractionThreshold), range: 5...300, step: 5) { "\($0)s" }
                 }
-                Toggle("Drop a callout from the menu bar", isOn: $model.settings.nudgeOnDistraction)
-                Toggle("Strict mode: close the tab or hide the app if I ignore it", isOn: $model.settings.strictMode)
+                ToggleRow(title: "Show a callout", isOn: $model.settings.nudgeOnDistraction)
+                ToggleRow(
+                    title: "Strict mode",
+                    detail: "Close the tab or hide the app if I ignore the callout.",
+                    isOn: $model.settings.strictMode,
+                    divider: false)
                     .disabled(!model.settings.nudgeOnDistraction)
-            } header: {
-                Text("Distractions")
-            } footer: {
-                Text("The menu bar timer turns orange as soon as you open a distracting app or site. After the delay, a callout drops down. At three times the delay it turns red, shakes, and keeps at it every 20 seconds.")
+                    .opacity(model.settings.nudgeOnDistraction ? 1 : 0.45)
             }
 
-            Section("Away") {
-                Stepper(value: $model.settings.idleThreshold, in: 30...1800, step: 30) {
-                    LabeledContent("Count as away after", value: TimeText.short(model.settings.idleThreshold) + " idle")
+            SettingsSection(title: "Away", footer: "Time with no keyboard or mouse input doesn't count toward any app.") {
+                SettingsRow(title: "Count me as away after", divider: false) {
+                    ValueStepper(value: seconds($model.settings.idleThreshold), range: 30...1800, step: 30) {
+                        TimeText.short(TimeInterval($0))
+                    }
                 }
-                Text("Time with no keyboard or mouse input isn't attributed to any app.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
+    }
+
+    private func seconds(_ value: Binding<TimeInterval>) -> Binding<Int> {
+        Binding(get: { Int(value.wrappedValue) }, set: { value.wrappedValue = TimeInterval($0) })
     }
 }
 
-// MARK: - Categories
+// MARK: - Apps & Sites
 
 struct CategorySettings: View {
     @EnvironmentObject var model: AppModel
@@ -217,58 +565,66 @@ struct CategorySettings: View {
     private var _newDomain = SwiftUICore.State(wrappedValue: "")
     private var newDomain: String { get { _newDomain.wrappedValue } nonmutating set { _newDomain.wrappedValue = newValue } }
     // CLT workaround for @State (see CLTStateCompat.swift)
-    private var _newDomainCategory = SwiftUICore.State<AppCategory>(wrappedValue: .distracting)
-    private var newDomainCategory: AppCategory { get { _newDomainCategory.wrappedValue } nonmutating set { _newDomainCategory.wrappedValue = newValue } }
+    private var _newCategory = SwiftUICore.State<AppCategory>(wrappedValue: .distracting)
+    private var newCategory: AppCategory { get { _newCategory.wrappedValue } nonmutating set { _newCategory.wrappedValue = newValue } }
     // CLT workaround for @State (see CLTStateCompat.swift)
     private var _filter = SwiftUICore.State(wrappedValue: "")
     private var filter: String { get { _filter.wrappedValue } nonmutating set { _filter.wrappedValue = newValue } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Focus % counts time on anything not marked Distracting. Site rules override the browser's app rule. Tip: right-click an app in the Session tab to classify it.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Focus % counts time on anything not marked Distracting. A site's rule wins over its browser's. You can also right-click an app in the Session tab.")
+                .font(Theme.text(12.5))
+                .foregroundStyle(Theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 16)
 
-            HStack {
-                TextField("Add a site, e.g. youtube.com", text: _newDomain.binding)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit(addDomain)
-                Picker("", selection: _newDomainCategory.binding) {
-                    ForEach(AppCategory.allCases) { Text($0.title).tag($0) }
-                }
-                .labelsHidden()
-                .frame(width: 120)
-                Button("Add Site", action: addDomain)
-                    .disabled(DomainNames.normalize(newDomain).isEmpty)
-                Menu("Add App") {
-                    ForEach(recentApps, id: \.bundleID) { app in
-                        Button(app.name) { addApp(bundleID: app.bundleID, name: app.name) }
+            SettingsSection(title: "Add") {
+                HStack(spacing: 8) {
+                    SettingsTextField(placeholder: "Site, e.g. youtube.com", text: _newDomain.binding, systemImage: "globe", onSubmit: addDomain)
+                    CapsuleMenu(options: AppCategory.allCases, selection: _newCategory.binding, title: { $0.title }, dot: Theme.color(for:))
+                    CapsuleButton(title: "Add", height: 30, action: addDomain)
+                        .disabled(DomainNames.normalize(newDomain).isEmpty)
+                        .opacity(DomainNames.normalize(newDomain).isEmpty ? 0.5 : 1)
+                    Menu {
+                        ForEach(recentApps, id: \.bundleID) { app in
+                            Button(app.name) { addApp(bundleID: app.bundleID, name: app.name) }
+                        }
+                        Divider()
+                        Button("Choose from Applications…", action: chooseApp)
+                    } label: {
+                        Label("App", systemImage: "plus")
+                            .font(Theme.text(12.5, .semibold))
+                            .foregroundStyle(Theme.primaryText)
+                            .padding(.horizontal, 12)
+                            .frame(height: 30)
+                            .background(Capsule().fill(Theme.fill))
                     }
-                    Divider()
-                    Button("Choose from Applications…", action: chooseApp)
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Add an app as \(newCategory.title)")
                 }
-                .frame(width: 100)
+                .padding(10)
             }
 
-            TextField("Filter", text: _filter.binding)
-                .textFieldStyle(.roundedBorder)
+            SettingsTextField(placeholder: "Filter", text: _filter.binding, systemImage: "magnifyingglass")
+                .padding(.bottom, 18)
 
-            List {
-                ForEach(Array(AppCategory.allCases.reversed())) { category in
-                    let rules = filteredRules(category)
-                    if !rules.isEmpty {
-                        Section(category.title) {
+            ForEach(Array(AppCategory.allCases.reversed())) { category in
+                let rules = filteredRules(category)
+                if !rules.isEmpty {
+                    SettingsSection(title: "\(category.title) · \(rules.count)") {
+                        LazyVStack(spacing: 0) {
                             ForEach(rules) { rule in
-                                RuleRow(rule: rule)
+                                RuleRow(rule: rule, divider: rule.id != rules.last?.id)
                             }
                         }
                     }
                 }
             }
-            .listStyle(.inset)
         }
-        .padding(8)
     }
 
     private func filteredRules(_ category: AppCategory) -> [CategoryRule] {
@@ -302,12 +658,12 @@ struct CategorySettings: View {
     private func addDomain() {
         let domain = DomainNames.normalize(newDomain)
         guard !domain.isEmpty else { return }
-        model.settings.setRule(.domain(domain, newDomainCategory))
+        model.settings.setRule(.domain(domain, newCategory))
         newDomain = ""
     }
 
     private func addApp(bundleID: String, name: String) {
-        model.settings.setRule(.app(bundleID, name, newDomainCategory))
+        model.settings.setRule(.app(bundleID, name, newCategory))
     }
 
     private func chooseApp() {
@@ -328,38 +684,66 @@ struct CategorySettings: View {
 struct RuleRow: View {
     @EnvironmentObject var model: AppModel
     var rule: CategoryRule
+    var divider = true
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _hovering = SwiftUICore.State(wrappedValue: false)
+    private var hovering: Bool { get { _hovering.wrappedValue } nonmutating set { _hovering.wrappedValue = newValue } }
+
+    init(rule: CategoryRule, divider: Bool = true) {
+        self.rule = rule
+        self.divider = divider
+    }
 
     var body: some View {
-        HStack(spacing: 10) {
-            UsageIcon(
-                key: rule.kind == .app ? UsageKey(bundleID: rule.pattern) : UsageKey(bundleID: "com.apple.Safari", domain: rule.pattern),
-                name: rule.displayName, size: 20)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(rule.displayName)
-                Text(rule.pattern).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Picker("", selection: Binding(
-                get: { rule.category },
-                set: { newValue in
-                    if let i = model.settings.rules.firstIndex(where: { $0.id == rule.id }) {
-                        model.settings.rules[i].category = newValue
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                UsageIcon(
+                    key: rule.kind == .app ? UsageKey(bundleID: rule.pattern) : UsageKey(bundleID: "com.apple.Safari", domain: rule.pattern),
+                    name: rule.displayName, size: 22)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(rule.displayName)
+                        .font(Theme.text(13, .medium))
+                        .foregroundStyle(Theme.primaryText)
+                    if rule.pattern.caseInsensitiveCompare(rule.displayName) != .orderedSame {
+                        Text(rule.pattern)
+                            .font(Theme.text(11))
+                            .foregroundStyle(Theme.tertiaryText)
                     }
-                })
-            ) {
-                ForEach(AppCategory.allCases) { Text($0.title).tag($0) }
+                }
+                Spacer()
+                CapsuleMenu(
+                    options: AppCategory.allCases,
+                    selection: Binding(
+                        get: { rule.category },
+                        set: { newValue in
+                            if let i = model.settings.rules.firstIndex(where: { $0.id == rule.id }) {
+                                model.settings.rules[i].category = newValue
+                            }
+                        }),
+                    title: { $0.title },
+                    dot: Theme.color(for:))
+                Button {
+                    model.settings.rules.removeAll { $0.id == rule.id }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Theme.secondaryText)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(Theme.fill))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .opacity(hovering ? 1 : 0)
+                .help("Remove rule")
             }
-            .labelsHidden()
-            .frame(width: 120)
-            Button {
-                model.settings.rules.removeAll { $0.id == rule.id }
-            } label: {
-                Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .frame(height: 44)
+            .contentShape(Rectangle())
+            .onHover { h in withAnimation(.easeOut(duration: 0.1)) { hovering = h } }
+            if divider {
+                Rectangle().fill(Theme.hairline).frame(height: 0.5).padding(.leading, 44)
             }
-            .buttonStyle(.borderless)
-            .help("Remove rule")
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -372,32 +756,54 @@ struct DataSettings: View {
     private var confirmDelete: Bool { get { _confirmDelete.wrappedValue } nonmutating set { _confirmDelete.wrappedValue = newValue } }
 
     var body: some View {
-        Form {
-            Section("Storage") {
-                LabeledContent("Location", value: model.store.directory.path)
-                LabeledContent("Rounds saved", value: "\(model.history.count)")
-                Button("Show in Finder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([model.store.directory])
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsSection(
+                title: "Your data",
+                footer: "History, tasks and settings live outside the app, so updates never touch them. Each install also saves a copy in Backups first."
+            ) {
+                SettingsRow(title: "Rounds saved") {
+                    Text("\(model.history.count)")
+                        .font(Theme.text(13, .semibold).monospacedDigit())
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                SettingsRow(title: "Location", detail: model.store.directory.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"), divider: false) {
+                    CapsuleButton(title: "Show in Finder", height: 28) {
+                        NSWorkspace.shared.activateFileViewerSelecting([model.store.directory])
+                    }
                 }
             }
-            Section("Reset") {
-                Button("Restore default app & site categories") {
-                    model.settings.rules = CategoryRule.defaults
+
+            SettingsSection(title: "Reset") {
+                SettingsRow(title: "App & site categories", detail: "Put back the built-in Focus and Distracting lists.") {
+                    CapsuleButton(title: "Restore", height: 28) { model.settings.rules = CategoryRule.defaults }
                 }
-                Button("Delete all history…", role: .destructive) { confirmDelete = true }
+                SettingsRow(title: "History", detail: "Delete every saved round. This can't be undone.", divider: false) {
+                    CapsuleButton(title: "Delete…", tint: Theme.angry, height: 28) { confirmDelete = true }
+                }
             }
-            Section("About") {
-                LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")
-                Text("Space pauses/resumes and Esc collapses while the panel is focused. Right-click the pill for more.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+
+            SettingsSection(title: "Shortcuts") {
+                shortcut("Pause or resume", "Space")
+                shortcut("Close the panel", "Esc")
+                shortcut("Switch tabs", "1 – 4")
+                shortcut("Settings", "⌘ ,", divider: false)
             }
         }
-        .formStyle(.grouped)
         .confirmationDialog("Delete all focus history?", isPresented: _confirmDelete.binding) {
             Button("Delete History", role: .destructive) { model.deleteHistory() }
         } message: {
             Text("This can't be undone.")
+        }
+    }
+
+    private func shortcut(_ title: String, _ keys: String, divider: Bool = true) -> some View {
+        SettingsRow(title: title, divider: divider) {
+            Text(keys)
+                .font(Theme.text(11.5, .semibold).monospacedDigit())
+                .foregroundStyle(Theme.secondaryText)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.fill))
         }
     }
 }

@@ -54,7 +54,6 @@ struct ExpandedPanelView: View {
     private var header: some View {
         HStack {
             HStack(spacing: 6) {
-                Text(model.engine.phase.emoji).font(.system(size: 13))
                 Text(model.headerTitle)
                     .font(Theme.text(13, .semibold))
                     .foregroundStyle(Theme.primaryText)
@@ -68,6 +67,10 @@ struct ExpandedPanelView: View {
 
             Spacer()
 
+            if model.canEndDay {
+                EndDayButton { model.endDay() }
+                    .transition(.opacity)
+            }
             CircleIconButton(systemName: "gearshape.fill", size: 30, iconSize: 13, help: "Settings (⌘,)") {
                 SettingsWindowController.shared.show()
             }
@@ -129,6 +132,32 @@ struct ExpandedPanelView: View {
             }
         }
         .animation(Theme.quickSpring, value: engine.isIdle)
+    }
+}
+
+/// "End day" capsule. The first click asks "End day?", the second ends it, so a stray click can't end a round.
+struct EndDayButton: View {
+    var action: () -> Void
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _armed = SwiftUICore.State(wrappedValue: false)
+    private var armed: Bool { get { _armed.wrappedValue } nonmutating set { _armed.wrappedValue = newValue } }
+
+    init(action: @escaping () -> Void) { self.action = action }
+
+    var body: some View {
+        CapsuleButton(title: armed ? "End day? Click again" : "End day", tint: armed ? Theme.warning : .white, height: 30) {
+            if armed {
+                armed = false
+                action()
+            } else {
+                withAnimation(Theme.quickSpring) { armed = true }
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    withAnimation(Theme.quickSpring) { armed = false }
+                }
+            }
+        }
+        .help("Save this round, reset the timer, and see today's totals")
     }
 }
 

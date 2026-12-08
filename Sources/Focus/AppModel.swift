@@ -58,6 +58,16 @@ struct RoundRecap: Equatable {
     var setComplete: Bool
 }
 
+/// "That's a wrap" card shown when you end the day: today's totals in one place.
+struct DayWrap: Equatable {
+    var focusSeconds: TimeInterval
+    var rounds: Int
+    /// nil when nothing was tracked today.
+    var percent: Int?
+    var tasksDone: Int
+    var topAppName: String?
+}
+
 /// Central app state: timer engine, tracking, tasks, history, settings. Everything UI binds to this.
 @MainActor
 final class AppModel: NSObject, ObservableObject {
@@ -83,6 +93,7 @@ final class AppModel: NSObject, ObservableObject {
     @Published private(set) var nudgeVariant = 0
     @Published private(set) var lastWorkTarget: WorkTarget?
     @Published private(set) var recap: RoundRecap?
+    @Published private(set) var dayWrap: DayWrap?
 
     // Data
     @Published var settings: AppSettings {
@@ -249,6 +260,7 @@ final class AppModel: NSObject, ObservableObject {
 
     func startOrResume() {
         let now = Date()
+        dismissDayWrap()
         if engine.isFresh {
             sessionUsage.removeAll()
             sessionStartedAt = now
@@ -271,6 +283,33 @@ final class AppModel: NSObject, ObservableObject {
         sessionStartedAt = nil
         clearNudge()
         commit(now)
+    }
+
+    /// True when there is anything to wrap up: a round in progress or rounds logged today.
+    var canEndDay: Bool {
+        !engine.isFresh || !StatsCalculator.records(history, on: now).isEmpty
+    }
+
+    /// Stop for the day: saves the round in progress (as unfinished), resets the set, and shows today's totals.
+    func endDay() {
+        if !engine.isFresh { stop() }
+        dismissRecap()
+        setExpanded(false)
+        let summary = todaySummary
+        let calendar = Calendar.current
+        let tasksDone = tasks.items.filter { item in
+            item.isDone && item.completedAt.map { calendar.isDateInToday($0) } == true
+        }.count
+        withAnimation(Theme.spring) {
+            dayWrap = DayWrap(
+                focusSeconds: summary.focusSeconds, rounds: summary.rounds,
+                percent: summary.breakdown.total > 0 ? summary.breakdown.percent : nil,
+                tasksDone: tasksDone, topAppName: summary.topApps.first?.displayName)
+        }
+    }
+
+    func dismissDayWrap() {
+        if dayWrap != nil { withAnimation(Theme.spring) { dayWrap = nil } }
     }
 
     /// Start a focus round for `intention` (find-or-create the task). Empty = a round with no task.

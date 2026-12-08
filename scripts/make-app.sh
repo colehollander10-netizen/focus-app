@@ -89,6 +89,17 @@ if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
   osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || true
   for _ in {1..20}; do pgrep -x "$APP_NAME" >/dev/null 2>&1 || break; sleep 0.25; done
 fi
+
+# Your history, tasks and settings live in Application Support, outside the app, so replacing the
+# app never touches them. Still, copy them aside before each install, and keep the newest 10 copies.
+DATA_DIR="$HOME/Library/Application Support/$APP_NAME"
+if compgen -G "$DATA_DIR/*.json" >/dev/null; then
+  BACKUP_DIR="$DATA_DIR/Backups/$(date +%Y-%m-%d_%H%M%S)"
+  mkdir -p "$BACKUP_DIR"
+  cp "$DATA_DIR"/*.json "$BACKUP_DIR/"
+  ls -1d "$DATA_DIR"/Backups/*/ 2>/dev/null | sort -r | tail -n +11 | while IFS= read -r old; do rm -rf "$old"; done
+  echo "▸ Backed up your data to ${BACKUP_DIR}"
+fi
 rm -rf "$INSTALL_DIR/$APP_NAME.app"
 cp -R "$APP" "$INSTALL_DIR/"
 echo "✓ Installed $INSTALL_DIR/$APP_NAME.app"

@@ -4,14 +4,45 @@ import Combine
 import FocusCore
 import SwiftUI
 
+/// Plain AppKit entry point. A SwiftUI `App` needs at least one scene, and its placeholder
+/// `Settings` scene opened as an empty window at launch. Everything lives in the menu bar item
+/// (see MenuBarController); SettingsWindowController owns the settings window.
 @main
-struct FocusApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+enum FocusMain {
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.mainMenu = makeMainMenu()
+        withExtendedLifetime(delegate) { app.run() }
+    }
 
-    var body: some Scene {
-        // Everything lives in the menu bar item (see MenuBarController). The settings
-        // window is managed by SettingsWindowController.
-        Settings { EmptyView() }
+    /// No menu bar shows (accessory app), but the Edit menu's key equivalents make
+    /// ⌘C, ⌘V, ⌘X, ⌘A and ⌘Z work in text fields, and ⌘W closes Settings.
+    @MainActor
+    private static func makeMainMenu() -> NSMenu {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        appMenu.addItem(withTitle: "Quit Focus", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        main.addItem(editItem)
+        return main
     }
 }
 
@@ -83,6 +114,8 @@ enum URLCommand {
             model.stop()
         case "skip":
             model.skip()
+        case "end-day", "endday":
+            model.endDay()
         case "extend":
             model.extendFiveMinutes()
         case "open":

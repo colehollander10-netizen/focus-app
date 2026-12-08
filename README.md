@@ -33,6 +33,10 @@ right-click for quick controls, or press ⌥Space from anywhere.
 - The task stays out of the menu bar. Hover the menu bar item or pill to see it.
 - The Tasks tab is your backlog. Park things there for later.
 - **+5** adds five minutes to the current round when you're in flow.
+- **Done for the day?** Click **End day** in the panel header, then click again to confirm (or right-click the menu bar item › End Day). It saves the
+  round in progress, resets the timer, and shows today's totals.
+- **On a call?** Pause the timer (Space) for a short one, or End Day/Stop for a long meeting. A call isn't
+  focus work, and Focus can't tell a call from deep work in the same app.
 - When a round ends, a recap card shows your focus %, top app and how often you got called out,
   and asks whether you finished the task: **Done** checks it off, **Keep going** keeps it for the next round.
 - Right-click any app or site in the Session tab to mark it Focus, Neutral or Distracting.
@@ -40,7 +44,7 @@ right-click for quick controls, or press ⌥Space from anywhere.
 
 ## Automation
 
-`focus://start`, `focus://pause`, `focus://toggle`, `focus://stop`, `focus://skip`, `focus://extend`,
+`focus://start`, `focus://pause`, `focus://toggle`, `focus://stop`, `focus://skip`, `focus://extend`, `focus://end-day`,
 `focus://open?tab=stats`, `focus://close`, `focus://settings`. Use them from Raycast, Shortcuts, or
 `open -g "focus://start"` in a terminal.
 
@@ -53,6 +57,12 @@ Other commands:
 - `NO_INSTALL=1 bash scripts/make-app.sh`: leave the app in `./build/Focus.app` only
 - `scripts/run.sh --dev`: quick `swift run` without an app bundle (no notifications or login item)
 - `swift test`: FocusCore unit tests (XCTest ships with full Xcode, not the Command Line Tools)
+
+## Your data
+
+History, tasks and settings are JSON files in `~/Library/Application Support/Focus`, outside the app, so
+rebuilding or updating Focus never touches them. `make-app.sh` also copies them to `Focus/Backups/<date>`
+before each install and keeps the newest 10 copies. To restore one, quit Focus and copy its files back.
 
 ## Permissions on first run
 

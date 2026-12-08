@@ -24,6 +24,40 @@ struct CurrentActivity: Equatable {
     var category: AppCategory
 }
 
+/// How hard Focus is calling you out right now.
+enum NudgeStage: Int, Comparable {
+    /// On task.
+    case none
+    /// On a distracting app or site, still inside the grace period: the menu bar item turns orange.
+    case drifting
+    /// Past the threshold: a callout drops from the menu bar.
+    case callout
+    /// Ignored the callout: it turns red, shakes and makes noise.
+    case angry
+
+    static func < (lhs: NudgeStage, rhs: NudgeStage) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+/// The last app you were working in, so "Back to work" knows where to send you.
+struct WorkTarget: Equatable {
+    var bundleID: String
+    var name: String
+}
+
+/// Shown in a card under the menu bar when a focus round finishes on time.
+struct RoundRecap: Equatable {
+    var round: Int
+    /// The task this round was for, until you answer "Done" or "Keep going".
+    var taskID: UUID?
+    var taskTitle: String?
+    var focusSeconds: TimeInterval
+    /// nil when nothing was tracked (tracking off, or away the whole time).
+    var percent: Int?
+    var topAppName: String?
+    var callouts: Int
+    var setComplete: Bool
+}
+
 /// Central app state: timer engine, tracking, tasks, history, settings. Everything UI binds to this.
 @MainActor
 final class AppModel: NSObject, ObservableObject {
@@ -40,6 +74,15 @@ final class AppModel: NSObject, ObservableObject {
     @Published private(set) var distraction: DistractionMonitor.Level = .focused
     @Published private(set) var isAway = false
     @Published private(set) var deniedBrowsers: [Browser] = []
+    @Published private(set) var nudgeStage: NudgeStage = .none
+    /// Increments each time the angry callout should shake again.
+    @Published private(set) var angerPulse = 0
+    /// Continuous seconds on the current distraction.
+    @Published private(set) var distractedStreak: TimeInterval = 0
+    /// Picks the callout's wording; changes once per distraction.
+    @Published private(set) var nudgeVariant = 0
+    @Published private(set) var lastWorkTarget: WorkTarget?
+    @Published private(set) var recap: RoundRecap?
 
     // Data
     @Published var settings: AppSettings {
@@ -52,6 +95,9 @@ final class AppModel: NSObject, ObservableObject {
 
     // UI
     @Published var isExpanded = false
+    /// False when a script or link opens the panel: it then must not take keyboard focus
+    /// from the app you're typing in (Space would start or pause the timer).
+    var panelTakesFocus = true
     @Published var selectedTab: PanelTab = .session
 
     let store: JSONStore
@@ -67,11 +113,17 @@ final class AppModel: NSObject, ObservableObject {
     private var lastSnapshotAt = Date.distantPast
     private var bootstrapped = false
     private var lastPublishedSecond = -1
+    private var snoozedUntil: [UsageKey: Date] = [:]
+    private var lastAngerAt = Date.distantPast
+    private var distractionKey: UsageKey?
+    private var roundCallouts = 0
+    private var recapDismissTask: Task<Void, Never>?
 
     private override init() {
         let store = JSONStore.applicationSupport()
         self.store = store
-        let settings = store.load(AppSettings.self, from: StoreFile.settings) ?? AppSettings()
+        var settings = store.load(AppSettings.self, from: StoreFile.settings) ?? AppSettings()
+        if settings.addNewDefaultRules() { try? store.save(settings, to: StoreFile.settings) }
         self.settings = settings
         self.tasks = store.load(TaskList.self, from: StoreFile.tasks) ?? TaskList()
         self.history = store.load([RoundRecord].self, from: StoreFile.history) ?? []
@@ -104,16 +156,13 @@ final class AppModel: NSObject, ObservableObject {
     // MARK: - Derived
 
     var phase: Phase { engine.phase }
+    /// Floating-pill mode: the pill is Focus's only home, so it's always on screen.
+    var pillVisible: Bool { settings.displayMode == .floatingPill }
     var remaining: TimeInterval { engine.remaining(at: now) }
     var progress: Double { engine.progress(at: now) }
     var accent: Color { Theme.accent(for: engine.phase) }
     var rounds: Int { engine.config.rounds }
     var currentTask: TaskItem? { tasks.currentTask }
-
-    var isDistracted: Bool {
-        if case .distracted = distraction { return true }
-        return false
-    }
 
     /// "Focus · Round 3 of 4", "Short Break", "Long Break".
     var headerTitle: String {
@@ -125,6 +174,15 @@ final class AppModel: NSObject, ObservableObject {
     }
 
     var doneText: String { "\(engine.completedRounds) of \(rounds) done" }
+
+    /// Hover text for the menu bar item and the pill: phase, then the task, which stays out of the menu bar itself.
+    var hoverText: String {
+        guard !(engine.isIdle && engine.phase == .focus && engine.completedRounds == 0) else {
+            return currentTask.map { "Focus · next: \($0.title)" } ?? "Focus"
+        }
+        guard let task = currentTask else { return headerTitle }
+        return "\(headerTitle)\n\(engine.phase == .focus ? "◎" : "Up next:") \(task.title)"
+    }
 
     /// "Break at 13:50" / "Focus at 14:05" / "Paused" / "Ready".
     var nextTransitionText: String {
@@ -211,9 +269,80 @@ final class AppModel: NSObject, ObservableObject {
         let now = Date()
         handle(engine.stop(at: now), now: now)
         sessionStartedAt = nil
-        monitor.reset()
-        distraction = .focused
+        clearNudge()
         commit(now)
+    }
+
+    /// Start a focus round for `intention` (find-or-create the task). Empty = a round with no task.
+    func startRound(intention: String) {
+        tasks.focus(on: intention)
+        startOrResume()
+    }
+
+    /// Open tasks and recent round titles to offer in the "What are you working on?" field.
+    var intentionSuggestions: [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        func add(_ title: String) {
+            let key = title.lowercased()
+            guard !seen.contains(key) else { return }
+            seen.insert(key)
+            out.append(title)
+        }
+        tasks.items.filter { !$0.isDone }.forEach { add($0.title) }
+        let doneTitles = Set(tasks.items.filter(\.isDone).map { $0.title.lowercased() })
+        for record in history.reversed() {
+            if let title = record.taskTitle, !doneTitles.contains(title.lowercased()) { add(title) }
+            if out.count >= 8 { break }
+        }
+        return out
+    }
+
+    /// Recap answer: the round's task is finished.
+    func finishRecapTask() {
+        guard var recap, let id = recap.taskID else { return }
+        if tasks.items.contains(where: { $0.id == id && !$0.isDone }) {
+            withAnimation(Theme.quickSpring) { tasks.toggleDone(id) }
+        }
+        recap.taskID = nil
+        recap.taskTitle = nil
+        withAnimation(Theme.spring) { self.recap = recap }
+    }
+
+    /// Recap answer: keep the same task for the next round.
+    func keepRecapTask() {
+        guard var recap else { return }
+        if let id = recap.taskID { tasks.setCurrent(id) }
+        recap.taskID = nil
+        recap.taskTitle = nil
+        withAnimation(Theme.spring) { self.recap = recap }
+    }
+
+    /// Mark the current task done mid-round; the next open task becomes current.
+    func finishCurrentTask() {
+        guard let id = tasks.currentTaskID else { return }
+        withAnimation(Theme.quickSpring) { tasks.toggleDone(id) }
+    }
+
+    /// Add 5 minutes to the phase in progress, for when you're in flow.
+    func extendFiveMinutes() {
+        if engine.extend(by: 5 * 60) { commit(Date()) }
+    }
+
+    func dismissRecap() {
+        recapDismissTask?.cancel()
+        if recap != nil { withAnimation(Theme.spring) { recap = nil } }
+    }
+
+    private func showRecap(_ recap: RoundRecap) {
+        withAnimation(Theme.spring) { self.recap = recap }
+        recapDismissTask?.cancel()
+        recapDismissTask = Task { @MainActor [weak self] in
+            // Stay longer when it's asking whether the task is done.
+            try? await Task.sleep(nanoseconds: recap.taskID == nil ? 14_000_000_000 : 40_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.dismissRecap()
+        }
     }
 
     func skip() {
@@ -224,6 +353,66 @@ final class AppModel: NSObject, ObservableObject {
 
     func toggleExpanded() {
         withAnimation(Theme.spring) { isExpanded.toggle() }
+    }
+
+    /// Where "Back to work" sends you: the last focus/neutral app, unless that's the browser you're distracted in.
+    var backToWorkTitle: String {
+        if let target = backToWorkApp { return "Back to \(target.name)" }
+        if currentActivity?.key.domain != nil { return "Close tab" }
+        return "Hide \(currentActivity?.name ?? "app")"
+    }
+
+    /// True when the primary button already closes the tab (no separate "Close tab" button needed).
+    var backToWorkClosesTab: Bool { backToWorkApp == nil }
+
+    private var backToWorkApp: WorkTarget? {
+        guard let target = lastWorkTarget, let current = currentActivity,
+              target.bundleID != current.key.bundleID,
+              !NSRunningApplication.runningApplications(withBundleIdentifier: target.bundleID).isEmpty
+        else { return nil }
+        return target
+    }
+
+    func backToWork() {
+        if let target = backToWorkApp,
+           let app = NSRunningApplication.runningApplications(withBundleIdentifier: target.bundleID).first {
+            app.activate()
+        } else {
+            closeDistraction()
+            return
+        }
+        clearNudge()
+    }
+
+    /// Close the distracting browser tab, or hide the distracting app.
+    func closeDistraction() {
+        guard let activity = currentActivity else { return }
+        if let browser = Browser(bundleID: activity.key.bundleID), activity.key.domain != nil {
+            tracker.closeActiveTab(in: browser)
+        } else {
+            NSRunningApplication.runningApplications(withBundleIdentifier: activity.key.bundleID).first?.hide()
+        }
+        clearNudge()
+    }
+
+    /// Stop calling out this app/site for 5 minutes. The time still counts as distracted.
+    func snoozeDistraction() {
+        guard let key = currentActivity?.key else { return }
+        snoozedUntil[key] = Date().addingTimeInterval(5 * 60)
+        clearNudge()
+    }
+
+    /// Seconds spent on `key` in the current round.
+    func roundSeconds(on key: UsageKey) -> TimeInterval {
+        roundUsage.entries[key.id]?.seconds ?? 0
+    }
+
+    private func clearNudge() {
+        monitor.reset()
+        distractionKey = nil
+        if distractedStreak != 0 { distractedStreak = 0 }
+        if distraction != .focused { distraction = .focused }
+        if nudgeStage != .none { withAnimation(Theme.quickSpring) { nudgeStage = .none } }
     }
 
     func setExpanded(_ expanded: Bool) {
@@ -297,9 +486,8 @@ final class AppModel: NSObject, ObservableObject {
         guard tracking else {
             sampler.reset()
             if currentActivity != nil { currentActivity = nil }
-            if distraction != .focused { distraction = .focused }
             if isAway { isAway = false }
-            monitor.reset()
+            clearNudge()
             return
         }
         let denied = tracker.deniedBrowsers
@@ -311,23 +499,75 @@ final class AppModel: NSObject, ObservableObject {
         guard let sample = tracker.currentSample() else {
             // Our own UI (settings window) is frontmost: don't count it either way.
             if currentActivity != nil { currentActivity = nil }
+            clearNudge()
             return
         }
+        // A browser tab we can't name yet (just switched, new tab, internal page): don't credit the
+        // browser itself, or "Dia" shows up next to the sites you were actually on.
+        if sample.key.domain == nil, settings.trackBrowserDomains,
+           let browser = Browser(bundleID: sample.key.bundleID), !denied.contains(browser) {
+            if currentActivity != nil { currentActivity = nil }
+            clearNudge()
+            return
+        }
+
         let category = categorizer.category(for: sample.key)
         let activity = CurrentActivity(key: sample.key, name: sample.displayName, category: category)
         if activity != currentActivity { currentActivity = activity }
 
         if away {
             roundAwaySeconds += dt
-            monitor.reset()
-            if distraction != .focused { distraction = .focused }
+            clearNudge()
         } else {
             roundUsage.add(sample.key, appName: sample.appName, seconds: dt)
             sessionUsage.add(sample.key, appName: sample.appName, seconds: dt)
-            let level = monitor.update(isDistracting: category == .distracting, at: now)
-            if level != distraction {
-                withAnimation(Theme.quickSpring) { distraction = level }
+            if category != .distracting {
+                let target = WorkTarget(bundleID: sample.key.bundleID, name: sample.appName)
+                if target != lastWorkTarget { lastWorkTarget = target }
             }
+            let level = monitor.update(isDistracting: category == .distracting, at: now)
+            if level != distraction { distraction = level }
+            updateNudge(level: level, key: sample.key, now: now)
+        }
+    }
+
+    /// Escalate: orange in the menu bar, then a callout, then an angry callout that shakes and sounds off.
+    private func updateNudge(level: DistractionMonitor.Level, key: UsageKey, now: Date) {
+        let seconds: TimeInterval
+        switch level {
+        case .focused:
+            clearNudge()
+            return
+        case .drifting(let s), .distracted(let s):
+            seconds = s
+        }
+        if key != distractionKey {
+            distractionKey = key
+            nudgeVariant = Int.random(in: 0..<1000)
+        }
+        distractedStreak = seconds
+        let threshold = max(settings.distractionThreshold, 3)
+        var stage: NudgeStage = seconds >= threshold * 3 ? .angry : (seconds >= threshold ? .callout : .drifting)
+        if let until = snoozedUntil[key], until > now { stage = .drifting }
+        if !settings.nudgeOnDistraction { stage = min(stage, .drifting) }
+
+        if stage == .angry {
+            let firstTime = nudgeStage != .angry
+            if firstTime || now.timeIntervalSince(lastAngerAt) >= 20 {
+                lastAngerAt = now
+                angerPulse += 1
+                if settings.soundsEnabled { Sounds.play(named: firstTime ? "Funk" : "Basso", volume: 0.5) }
+            }
+            if settings.strictMode && firstTime {
+                nudgeStage = .angry
+                closeDistraction()
+                notify(title: "Closed \(currentActivity?.name ?? "that")", body: "Strict mode is on. Back to work.")
+                return
+            }
+        }
+        if stage >= .callout && nudgeStage < .callout { roundCallouts += 1 }
+        if stage != nudgeStage {
+            withAnimation(Theme.spring) { nudgeStage = stage }
         }
     }
 
@@ -340,8 +580,10 @@ final class AppModel: NSObject, ObservableObject {
                 if phase == .focus {
                     roundUsage.removeAll()
                     roundAwaySeconds = 0
+                    roundCallouts = 0
                     sampler.reset()
                     monitor.reset()
+                    dismissRecap()
                     if sessionStartedAt == nil { sessionStartedAt = now }
                 }
             case .phaseEnded(let summary):
@@ -361,8 +603,7 @@ final class AppModel: NSObject, ObservableObject {
         defer {
             roundUsage.removeAll()
             roundAwaySeconds = 0
-            monitor.reset()
-            distraction = .focused
+            clearNudge()
         }
         // Ignore accidental starts.
         guard summary.elapsed >= 30 || !roundUsage.isEmpty && summary.elapsed >= 10 else { return }
@@ -374,6 +615,17 @@ final class AppModel: NSObject, ObservableObject {
         history.append(record)
         persistHistory()
         if completed { tasks.creditPomodoro() }
+        // Only for rounds that just ended, not ones recovered from a stale session at launch.
+        if summary.natural && Date().timeIntervalSince(summary.endedAt) < 120 {
+            let breakdown = FocusBreakdown.of(record.usage, using: categorizer)
+            let top = record.usage.max { $0.seconds < $1.seconds }
+            let task = tasks.currentTask
+            showRecap(RoundRecap(
+                round: summary.round, taskID: task?.id, taskTitle: task?.title, focusSeconds: summary.elapsed,
+                percent: breakdown.total > 0 ? breakdown.percent : nil,
+                topAppName: top?.displayName, callouts: roundCallouts,
+                setComplete: engine.phase == .longBreak))
+        }
     }
 
     private func announceEnd(of summary: PhaseSummary) {
@@ -472,8 +724,13 @@ final class AppModel: NSObject, ObservableObject {
 enum Sounds {
     @MainActor
     static func play(_ choice: SoundChoice) {
-        guard let sound = NSSound(named: NSSound.Name(choice.rawValue)) else { return }
-        sound.volume = 0.55
+        play(named: choice.rawValue, volume: 0.55)
+    }
+
+    @MainActor
+    static func play(named name: String, volume: Float) {
+        guard let sound = NSSound(named: NSSound.Name(name)) else { return }
+        sound.volume = volume
         sound.play()
     }
 }

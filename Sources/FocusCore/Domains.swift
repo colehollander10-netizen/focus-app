@@ -110,6 +110,7 @@ public enum Browser: String, CaseIterable, Sendable {
     case chrome = "com.google.Chrome"
     case chromeBeta = "com.google.Chrome.beta"
     case arc = "company.thebrowser.Browser"
+    case dia = "company.thebrowser.dia"
     case brave = "com.brave.Browser"
     case edge = "com.microsoft.edgemac"
     case chromium = "org.chromium.Chromium"
@@ -126,6 +127,7 @@ public enum Browser: String, CaseIterable, Sendable {
         case .chrome: return "Google Chrome"
         case .chromeBeta: return "Google Chrome Beta"
         case .arc: return "Arc"
+        case .dia: return "Dia"
         case .brave: return "Brave"
         case .edge: return "Microsoft Edge"
         case .chromium: return "Chromium"
@@ -148,6 +150,26 @@ public enum Browser: String, CaseIterable, Sendable {
             tell application id "\(rawValue)"
                 if (count of windows) is 0 then return ""
                 return URL of active tab of front window
+            end tell
+            """
+        }
+    }
+
+    /// AppleScript that closes the frontmost tab (used by the distraction nudge).
+    public var closeActiveTabScript: String {
+        switch self {
+        case .safari, .safariPreview:
+            return """
+            tell application id "\(rawValue)"
+                if (count of windows) is 0 then return
+                close current tab of front window
+            end tell
+            """
+        default:
+            return """
+            tell application id "\(rawValue)"
+                if (count of windows) is 0 then return
+                close active tab of front window
             end tell
             """
         }

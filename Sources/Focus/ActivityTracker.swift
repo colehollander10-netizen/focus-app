@@ -53,6 +53,8 @@ final class ActivityTracker: NSObject {
     var deniedBrowsers: [Browser] { probe.deniedBrowsers }
 
     func resetDeniedBrowsers() { probe.resetDenied() }
+
+    func closeActiveTab(in browser: Browser) { probe.closeActiveTab(in: browser) }
 }
 
 /// Reads the active tab URL of supported browsers via AppleScript on a background queue,
@@ -98,6 +100,20 @@ final class BrowserURLProbe: @unchecked Sendable {
         lock.lock()
         denied.removeAll()
         lock.unlock()
+    }
+
+    /// Close the front tab, then refresh the cached domain so tracking sees the new tab right away.
+    func closeActiveTab(in browser: Browser) {
+        queue.async { [weak self] in
+            var errorInfo: NSDictionary?
+            NSAppleScript(source: browser.closeActiveTabScript)?.executeAndReturnError(&errorInfo)
+            guard let self else { return }
+            self.lock.lock()
+            self.cache[browser] = nil
+            self.inFlight.insert(browser)
+            self.lock.unlock()
+            self.fetch(browser)
+        }
     }
 
     private func fetch(_ browser: Browser) {

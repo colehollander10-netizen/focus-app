@@ -25,11 +25,11 @@ struct HistoryTabView: View {
                     ForEach(groups) { group in
                         HStack {
                             Text(dayTitle(group.day))
-                                .font(Theme.rounded(12, .semibold))
+                                .font(Theme.text(12, .semibold))
                                 .foregroundStyle(Theme.secondaryText)
                             Spacer()
                             Text(TimeText.short(group.records.reduce(0) { $0 + $1.focusSeconds }))
-                                .font(Theme.rounded(12, .medium).monospacedDigit())
+                                .font(Theme.text(12, .medium).monospacedDigit())
                                 .foregroundStyle(Theme.tertiaryText)
                         }
                         .padding(.horizontal, 4)
@@ -71,11 +71,11 @@ struct HistoryRow: View {
                 .foregroundStyle(record.completed ? Theme.focusGreen : Theme.tertiaryText)
             VStack(alignment: .leading, spacing: 1) {
                 Text(record.taskTitle ?? "Round \(record.roundIndex)")
-                    .font(Theme.rounded(13, .medium))
+                    .font(Theme.text(13, .medium))
                     .foregroundStyle(Theme.primaryText)
                     .lineLimit(1)
                 Text("\(AppModel.clockFormatter.string(from: record.startedAt)) – \(AppModel.clockFormatter.string(from: record.endedAt))")
-                    .font(Theme.rounded(11, .medium).monospacedDigit())
+                    .font(Theme.text(11, .medium).monospacedDigit())
                     .foregroundStyle(Theme.tertiaryText)
             }
             Spacer()
@@ -86,14 +86,14 @@ struct HistoryRow: View {
             }
             if breakdown.total > 0 {
                 Text("\(breakdown.percent)%")
-                    .font(Theme.rounded(11, .bold).monospacedDigit())
+                    .font(Theme.text(11, .bold).monospacedDigit())
                     .foregroundStyle(breakdown.percent >= 75 ? Theme.focusGreen : Theme.warning)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(Capsule().fill(Theme.fill))
             }
             Text(TimeText.short(record.focusSeconds))
-                .font(Theme.rounded(12.5, .medium).monospacedDigit())
+                .font(Theme.text(12.5, .medium).monospacedDigit())
                 .foregroundStyle(Theme.secondaryText)
                 .frame(width: 44, alignment: .trailing)
         }

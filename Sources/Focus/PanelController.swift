@@ -4,16 +4,16 @@ import Combine
 import FocusCore
 import SwiftUI
 
-/// Borderless, non-activating, always-on-top panel that hosts the pill and the expanded card.
+/// Borderless, non-activating, always-on-top panel. Hosts the drop-down card and the distraction callout.
 final class FloatingPanel: NSPanel {
     init() {
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 320, height: 90),
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 200),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false)
         isFloatingPanel = true
-        level = .statusBar
+        level = .popUpMenu
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         backgroundColor = .clear
         isOpaque = false
@@ -21,8 +21,6 @@ final class FloatingPanel: NSPanel {
         hidesOnDeactivate = false
         isMovable = false
         isMovableByWindowBackground = false
-        // Only take keyboard focus when a text field needs it (or we ask explicitly),
-        // so clicking the pill never steals typing from the app you're working in.
         becomesKeyOnlyIfNeeded = true
         animationBehavior = .none
         isReleasedWhenClosed = false
@@ -38,177 +36,307 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// Owns the floating panel: sizing, positioning, keyboard shortcuts and visibility.
+/// Hosting view that lets clicks fall through to the status bar button underneath.
+final class PassthroughHostingView<Content: View>: NSHostingView<Content> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// Owns the menu bar item, the "stage" window (floating pill and/or drop-down panel) and the distraction callout.
+///
+/// The stage window grows to its open size *before* the open animation and shrinks only *after* the close
+/// animation, so it never resizes mid-animation (that resizing is what made clicks look glitchy).
 @MainActor
-final class PanelController: NSObject {
-    let panel = FloatingPanel()
+final class MenuBarController: NSObject {
     private let model: AppModel
+    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let stage = FloatingPanel()
+    private let nudgePanel = FloatingPanel()
+    private var nudgeSize = CGSize(width: 380, height: 120)
     private var cancellables = Set<AnyCancellable>()
-    private var contentSize = CGSize(width: 320, height: 90)
-    private var pendingShrink: Task<Void, Never>?
+    private var collapseTask: Task<Void, Never>?
+    private var nudgeHideTask: Task<Void, Never>?
     private var keyMonitor: Any?
+    private var clickMonitor: Any?
+
+    private var pillMode: Bool { model.settings.displayMode == .floatingPill }
 
     init(model: AppModel) {
         self.model = model
         super.init()
-
-        let root = PanelRootView(onSizeChange: { [weak self] size in self?.contentSizeChanged(size) })
-            .environmentObject(model)
-        let host = FirstMouseHostingView(rootView: AnyView(root))
-        host.sizingOptions = []
-        host.autoresizingMask = [.width, .height]
-        panel.contentView = host
+        setUpStatusItem()
+        setUpStage()
+        setUpNudgePanel()
 
         model.$isExpanded
             .removeDuplicates()
             .sink { [weak self] expanded in self?.expandedChanged(expanded) }
             .store(in: &cancellables)
 
-        model.$settings
-            .map { ($0.pillPosition, $0.showPill) }
-            .removeDuplicates { $0 == $1 }
-            .sink { [weak self] _ in
-                // Defer one runloop so `model.settings` reflects the new value.
-                Task { @MainActor [weak self] in self?.layout(animated: false) }
+        model.$settings.map(\.displayMode)
+            .removeDuplicates()
+            .sink { [weak self] mode in
+                // Defer a runloop so `model.settings` already holds the new mode.
+                Task { @MainActor [weak self] in self?.displayModeChanged(mode) }
             }
+            .store(in: &cancellables)
+
+        // @Published emits before storing, so hop a runloop turn before reading the model.
+        model.$engine.combineLatest(model.$tasks)
+            .receive(on: DispatchQueue.main)
+            .map { [weak model] _, _ in model?.hoverText ?? "Focus" }
+            .removeDuplicates()
+            .sink { [weak self] text in self?.statusItem.button?.toolTip = text }
+            .store(in: &cancellables)
+
+        model.$nudgeStage
+            .combineLatest(model.$recap)
+            .map { stage, recap in stage >= .callout || recap != nil }
+            .removeDuplicates()
+            .sink { [weak self] show in self?.nudgeChanged(show) }
             .store(in: &cancellables)
 
         NotificationCenter.default.addObserver(
             self, selector: #selector(screensChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        NSWorkspace.shared.notificationCenter.addObserver(
-            self, selector: #selector(screensChanged),
-            name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-
-        installKeyMonitor()
-        layout(animated: false)
+        installMonitors()
     }
 
-    // MARK: - Visibility
+    // MARK: - Status item
 
-    private var shouldShow: Bool { model.settings.showPill || model.isExpanded }
+    private func setUpStatusItem() {
+        guard let button = statusItem.button else { return }
+        button.target = self
+        button.action = #selector(statusItemClicked)
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        button.setAccessibilityLabel("Focus")
 
-    func show() {
-        layout(animated: false)
-        panel.orderFrontRegardless()
+        let label = MenuBarLabelView(onSizeChange: { [weak self] size in
+            self?.statusItem.length = ceil(size.width)
+        })
+        .environmentObject(model)
+        let host = PassthroughHostingView(rootView: label)
+        host.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(host)
+        NSLayoutConstraint.activate([
+            host.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+            host.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+        ])
     }
 
-    /// Global hotkey: expand and take keyboard focus, or collapse.
-    func toggleFromHotKey() {
-        if model.isExpanded {
-            model.setExpanded(false)
+    @objc private func statusItemClicked() {
+        let event = NSApp.currentEvent
+        if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
+            showContextMenu()
         } else {
-            model.setExpanded(true)
-            panel.orderFrontRegardless()
-            panel.makeKey()
+            model.toggleExpanded()
         }
     }
 
-    /// Note: `$isExpanded` fires in willSet, so use the `expanded` argument, not `model.isExpanded`.
+    private func showContextMenu() {
+        let menu = NSMenu()
+        let engine = model.engine
+        menu.addItem(withTitle: "\(engine.phase.emoji) \(model.headerTitle)", action: nil, keyEquivalent: "").isEnabled = false
+        menu.addItem(.separator())
+        if engine.isIdle {
+            menu.addItem(item(model.startTitle) { $0.startOrResume() })
+        } else {
+            menu.addItem(item(engine.isRunning ? "Pause" : "Resume") { $0.togglePause() })
+        }
+        menu.addItem(item("Skip to \(engine.nextPhase.title)") { $0.skip() })
+        let stop = item("Stop") { $0.stop() }
+        stop.isEnabled = !engine.isFresh
+        menu.addItem(stop)
+        menu.addItem(.separator())
+        menu.addItem(item("Settings…") { _ in SettingsWindowController.shared.show() })
+        menu.addItem(.separator())
+        menu.addItem(item("Quit Focus") { _ in NSApp.terminate(nil) })
+        statusItem.menu = menu
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    private func item(_ title: String, _ action: @escaping (AppModel) -> Void) -> NSMenuItem {
+        ClosureMenuItem(title: title) { [weak self] in
+            guard let self else { return }
+            action(self.model)
+        }
+    }
+
+    // MARK: - Stage (pill + panel)
+
+    private func setUpStage() {
+        stage.level = .statusBar
+        let host = FirstMouseHostingView(rootView: AnyView(StageView().environmentObject(model)))
+        host.sizingOptions = []
+        host.autoresizingMask = [.width, .height]
+        stage.contentView = host
+    }
+
+    func togglePanelFromHotKey() {
+        model.panelTakesFocus = true
+        model.toggleExpanded()
+    }
+
+    /// Natural size of the stage when open or closed, measured off screen.
+    private func stageSize(expanded: Bool) -> CGSize {
+        let probe = NSHostingView(rootView: StageView(expandedOverride: expanded).environmentObject(model))
+        let size = probe.fittingSize
+        return CGSize(width: ceil(size.width), height: ceil(size.height))
+    }
+
+    /// Pill mode: hangs from the top center of the screen. Menu bar mode: hangs from the menu bar item.
+    private func stageFrame(expanded: Bool) -> NSRect {
+        let size = stageSize(expanded: expanded)
+        let screen = NSScreen.screens.first ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? .zero
+        let midX: CGFloat
+        let top: CGFloat
+        if pillMode {
+            midX = screen?.frame.midX ?? 0
+            top = visible.maxY
+        } else {
+            let anchor = statusItemRect
+            midX = anchor.midX
+            top = min(anchor.minY, visible.maxY)
+        }
+        var x = midX - size.width / 2
+        x = min(max(x, visible.minX), visible.maxX - size.width)
+        return NSRect(x: round(x), y: round(top - size.height), width: size.width, height: size.height)
+    }
+
     private func expandedChanged(_ expanded: Bool) {
-        let visibleAfter = model.settings.showPill || expanded
+        statusItem.button?.highlight(expanded)
+        collapseTask?.cancel()
         if expanded {
-            pendingShrink?.cancel()
-            panel.orderFrontRegardless()
-            // Take key so Space / Esc work immediately.
-            panel.makeKey()
-            return
-        }
-        relinquishKeyFocus(stayVisible: visibleAfter)
-        if !visibleAfter {
-            // Let the collapse animation play, then hide.
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 420_000_000)
-                guard let self, !self.shouldShow else { return }
-                self.panel.orderOut(nil)
-            }
-        }
-    }
-
-    /// Hand keyboard focus back to the app the user was working in.
-    private func relinquishKeyFocus(stayVisible: Bool) {
-        guard panel.isKeyWindow else { return }
-        panel.makeFirstResponder(nil)
-        // When hiding entirely, the delayed orderOut drops key status after the animation.
-        guard stayVisible else { return }
-        // Re-ordering a non-activating panel returns key focus to the active app's window.
-        panel.orderOut(nil)
-        panel.orderFrontRegardless()
-    }
-
-    // MARK: - Layout
-
-    private func contentSizeChanged(_ size: CGSize) {
-        guard size.width > 0, size.height > 0 else { return }
-        let shrinking = size.height < contentSize.height - 0.5
-        contentSize = size
-        pendingShrink?.cancel()
-        if shrinking {
-            // Keep the window big until the collapse animation finishes, or it would clip.
-            pendingShrink = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 450_000_000)
-                guard !Task.isCancelled else { return }
-                self?.layout(animated: false)
-            }
+            // Grow first, then let SwiftUI animate the panel into the space.
+            stage.setFrame(stageFrame(expanded: true), display: true)
+            stage.orderFrontRegardless()
+            // Opened by click or hotkey: take keyboard focus so Space / Esc work immediately.
+            if model.panelTakesFocus { stage.makeKey() }
+            model.panelTakesFocus = true
         } else {
-            layout(animated: false)
+            if stage.isKeyWindow { stage.makeFirstResponder(nil) }
+            collapseTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                guard let self, !Task.isCancelled, !self.model.isExpanded else { return }
+                self.settleCollapsed()
+            }
         }
+    }
+
+    /// After the close animation: shrink to just the pill, or hide entirely in menu bar mode.
+    private func settleCollapsed() {
+        if pillMode {
+            stage.setFrame(stageFrame(expanded: false), display: true)
+            stage.orderFrontRegardless()
+        } else {
+            stage.orderOut(nil)
+        }
+    }
+
+    /// Menu bar item or floating pill, never both.
+    private func displayModeChanged(_ mode: DisplayMode) {
+        statusItem.isVisible = mode == .menuBar
+        if model.isExpanded {
+            stage.setFrame(stageFrame(expanded: true), display: true)
+        } else {
+            settleCollapsed()
+        }
+    }
+
+    /// Screen rect of the menu bar item, or a top-center fallback if it's hidden (e.g. by a menu bar manager).
+    private var statusItemRect: NSRect {
+        if statusItem.isVisible, let window = statusItem.button?.window, window.frame.width > 0, window.screen != nil {
+            return window.frame
+        }
+        let screen = NSScreen.screens.first ?? NSScreen.main
+        let frame = screen?.frame ?? .zero
+        let top = screen?.visibleFrame.maxY ?? frame.maxY
+        return NSRect(x: frame.midX - 1, y: top, width: 2, height: 0)
+    }
+
+    /// Where callouts hang from: under the pill in pill mode, under the menu bar item otherwise.
+    private var calloutAnchor: NSRect {
+        guard pillMode else { return statusItemRect }
+        let screen = NSScreen.screens.first ?? NSScreen.main
+        let top = (screen?.visibleFrame.maxY ?? 0) - StageView.topPadding
+        return NSRect(x: (screen?.frame.midX ?? 0) - 1, y: top - Theme.pillHeight, width: 2, height: Theme.pillHeight)
     }
 
     @objc private func screensChanged() {
-        layout(animated: false)
+        if stage.isVisible { stage.setFrame(stageFrame(expanded: model.isExpanded), display: true) }
+        if nudgePanel.isVisible { nudgePanel.setFrame(calloutFrame(for: nudgeSize), display: true) }
     }
 
-    private var targetScreen: NSScreen? {
-        // The screen with the menu bar is the natural home for a top-of-screen pill.
-        NSScreen.screens.first ?? NSScreen.main
+    // MARK: - Distraction callout and round recap
+
+    private func setUpNudgePanel() {
+        nudgePanel.level = .statusBar
+        let root = NudgeRootView(onSizeChange: { [weak self] size in
+            guard let self, size.width > 1, size.height > 1 else { return }
+            self.nudgeSize = size
+            self.nudgePanel.setFrame(self.calloutFrame(for: size), display: true)
+        })
+        .environmentObject(model)
+        let host = FirstMouseHostingView(rootView: root)
+        host.sizingOptions = []
+        host.autoresizingMask = [.width, .height]
+        nudgePanel.contentView = host
     }
 
-    func layout(animated: Bool) {
-        guard let screen = targetScreen else { return }
-        let size = CGSize(width: ceil(contentSize.width), height: ceil(contentSize.height))
-        let visible = screen.visibleFrame
-        let full = screen.frame
-        let top = visible.maxY - 2
-        let x: CGFloat
-        switch model.settings.pillPosition {
-        case .topCenter: x = full.midX - size.width / 2
-        case .topLeft: x = visible.minX + 8
-        case .topRight: x = visible.maxX - size.width - 8
-        }
-        let frame = NSRect(x: round(x), y: round(top - size.height), width: size.width, height: size.height)
-        if panel.frame != frame {
-            panel.setFrame(frame, display: true, animate: animated)
-        }
-        if shouldShow {
-            if !panel.isVisible { panel.orderFrontRegardless() }
-        } else if panel.isVisible && !model.isExpanded {
-            panel.orderOut(nil)
+    private func calloutFrame(for size: CGSize) -> NSRect {
+        let anchor = calloutAnchor
+        let screen = NSScreen.screens.first(where: { $0.frame.intersects(anchor.insetBy(dx: -2, dy: -2)) }) ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? .zero
+        let w = ceil(size.width), h = ceil(size.height)
+        let x = min(max(anchor.midX - w / 2, visible.minX), visible.maxX - w)
+        return NSRect(x: round(x), y: round(min(anchor.minY, visible.maxY) - h), width: w, height: h)
+    }
+
+    private func nudgeChanged(_ show: Bool) {
+        if show {
+            nudgeHideTask?.cancel()
+            nudgePanel.setFrame(calloutFrame(for: nudgeSize), display: true)
+            nudgePanel.orderFrontRegardless()
+        } else {
+            nudgeHideTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                guard let self, !Task.isCancelled, self.model.nudgeStage < .callout, self.model.recap == nil else { return }
+                self.nudgePanel.orderOut(nil)
+            }
         }
     }
 
-    // MARK: - Keyboard
+    // MARK: - Keyboard and clicks
 
-    private func installKeyMonitor() {
+    private func installMonitors() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            // Local monitors run on the main thread. Return a Bool (Sendable) out of the isolated scope.
             let swallow = MainActor.assumeIsolated { () -> Bool in
                 guard let self else { return false }
                 return self.handleKey(event) == nil
             }
             return swallow ? nil : event
         }
+        // Clicking anywhere outside Focus closes the panel, like a menu.
+        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.model.isExpanded else { return }
+                self.model.setExpanded(false)
+            }
+        }
     }
 
-    /// Space toggles pause, Esc collapses (or ends text editing first). Returns nil to swallow.
+    /// Space toggles pause, Esc closes (or ends text editing first), 1–4 switch tabs, ⌘, opens Settings.
     private func handleKey(_ event: NSEvent) -> NSEvent? {
-        guard event.window === panel else { return event }
-        let editingText = panel.firstResponder is NSText
+        guard event.window === stage, model.isExpanded else { return event }
+        let editingText = stage.firstResponder is NSText
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         switch event.keyCode {
         case 53: // Esc
-            if editingText {
-                panel.makeFirstResponder(nil)
+            // In the Tasks tab Esc first ends a rename; elsewhere the only field is
+            // "What are you working on?", which auto-focuses, so Esc closes straight away.
+            if editingText && model.selectedTab == .tasks {
+                stage.makeFirstResponder(nil)
             } else {
                 model.setExpanded(false)
             }
@@ -221,59 +349,94 @@ final class PanelController: NSObject {
                 SettingsWindowController.shared.show()
                 return nil
             }
+            if !editingText, flags.isEmpty, let digit = event.charactersIgnoringModifiers.flatMap(Int.init),
+               (1...PanelTab.allCases.count).contains(digit) {
+                model.selectedTab = PanelTab.allCases[digit - 1]
+                return nil
+            }
             return event
         }
     }
 }
 
-/// SwiftUI root: pill on top, card dropping down beneath it. Reports its natural size to the controller.
-struct PanelRootView: View {
+/// NSMenuItem that runs a closure.
+final class ClosureMenuItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(title: String, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    @objc private func run() { handler() }
+}
+
+/// The pill (in pill mode) and the panel, in one Liquid Glass container: in pill mode the panel grows out of
+/// the pill as one piece of glass; in menu bar mode it materializes under the menu bar item.
+struct StageView: View {
     @EnvironmentObject var model: AppModel
-    var onSizeChange: @MainActor (CGSize) -> Void
+    /// Set when measuring the open/closed size off screen.
+    var expandedOverride: Bool? = nil
+    @Namespace private var glass
+
+    static let topPadding: CGFloat = 6
 
     var body: some View {
-        content
-            .fixedSize()
-            .background(
-                GeometryReader { geo in
-                    Color.clear
-                        .onAppear { onSizeChange(geo.size) }
-                        .onChange(of: geo.size) { _, newSize in onSizeChange(newSize) }
+        let pillMode = model.settings.displayMode == .floatingPill
+        let open = expandedOverride ?? model.isExpanded
+        GlassStack(spacing: 14) {
+            VStack(spacing: 10) {
+                if pillMode {
+                    PillView().glassID("pill", in: glass)
                 }
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
-            .environment(\.colorScheme, .dark)
-    }
-
-    private var content: some View {
-        VStack(alignment: horizontalAlignment, spacing: 10) {
-            PillView()
-            if model.isExpanded {
-                ExpandedPanelView()
-                    .transition(
-                        .asymmetric(
-                            insertion: .scale(scale: 0.94, anchor: .top).combined(with: .opacity).combined(with: .offset(y: -10)),
-                            removal: .scale(scale: 0.96, anchor: .top).combined(with: .opacity)))
+                if open {
+                    ExpandedPanelView()
+                        .glassID("panel", in: glass)
+                        .glassTransition(materialize: !pillMode)
+                        .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+                }
             }
         }
+        .animation(open ? Theme.spring : .easeOut(duration: 0.2), value: open)
         .padding(.horizontal, Theme.shadowInset)
-        .padding(.top, 4)
+        .padding(.top, Self.topPadding)
         .padding(.bottom, Theme.shadowInset + 8)
+        .fixedSize()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .environment(\.colorScheme, .dark)
     }
+}
 
-    private var horizontalAlignment: HorizontalAlignment {
-        switch model.settings.pillPosition {
-        case .topCenter: return .center
-        case .topLeft: return .leading
-        case .topRight: return .trailing
+/// GlassEffectContainer on macOS 26+, so nearby glass shapes render and morph together.
+struct GlassStack<Content: View>: View {
+    var spacing: CGFloat
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) { content }
+        } else {
+            content
         }
     }
+}
 
-    private var alignment: Alignment {
-        switch model.settings.pillPosition {
-        case .topCenter: return .top
-        case .topLeft: return .topLeading
-        case .topRight: return .topTrailing
+extension View {
+    @ViewBuilder
+    func glassID(_ id: String, in namespace: Namespace.ID) -> some View {
+        if #available(macOS 26.0, *) { glassEffectID(id, in: namespace) } else { self }
+    }
+
+    @ViewBuilder
+    func glassTransition(materialize: Bool) -> some View {
+        if #available(macOS 26.0, *) {
+            glassEffectTransition(materialize ? .materialize : .matchedGeometry)
+        } else {
+            self
         }
     }
 }

@@ -25,11 +25,11 @@ struct StatsTabView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("Last 7 days")
-                            .font(Theme.rounded(12, .semibold))
+                            .font(Theme.text(12, .semibold))
                             .foregroundStyle(Theme.secondaryText)
                         Spacer()
                         Text(selectionLabel(days))
-                            .font(Theme.rounded(12, .medium).monospacedDigit())
+                            .font(Theme.text(12, .medium).monospacedDigit())
                             .foregroundStyle(Theme.primaryText.opacity(0.8))
                     }
                     WeekChart(days: days, selectedDay: _selectedDay.binding)
@@ -41,7 +41,7 @@ struct StatsTabView: View {
                 if !summary.topApps.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Top today")
-                            .font(Theme.rounded(12, .semibold))
+                            .font(Theme.text(12, .semibold))
                             .foregroundStyle(Theme.secondaryText)
                             .padding(.horizontal, 4)
                         let total = summary.topApps.reduce(0) { $0 + $1.seconds }
@@ -116,12 +116,12 @@ struct StatTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(value)
-                .font(Theme.rounded(17, .bold).monospacedDigit())
+                .font(Theme.text(17, .bold).monospacedDigit())
                 .foregroundStyle(Theme.primaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(title)
-                .font(Theme.rounded(11, .medium))
+                .font(Theme.text(11, .medium))
                 .foregroundStyle(Theme.tertiaryText)
                 .lineLimit(1)
         }

@@ -17,9 +17,9 @@ struct TasksTabView: View {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(Theme.secondaryText)
-                TextField("Add a task and press Return", text: _draft.binding)
+                TextField("Add to the backlog and press Return", text: _draft.binding)
                     .textFieldStyle(.plain)
-                    .font(Theme.rounded(13, .medium))
+                    .font(Theme.text(13, .medium))
                     .foregroundStyle(Theme.primaryText)
                     .focused($fieldFocused)
                     .onSubmit(addDraft)
@@ -42,8 +42,8 @@ struct TasksTabView: View {
             if model.tasks.items.isEmpty {
                 EmptyStateView(
                     systemName: "checklist",
-                    title: "No tasks yet",
-                    message: "Add what you're working on. The current task is attached to each focus round.")
+                    title: "Backlog is empty",
+                    message: "Park things here for later. To start now, type what you're working on above the timer.")
             } else {
                 List {
                     ForEach(model.tasks.items) { item in
@@ -71,7 +71,7 @@ struct TasksTabView: View {
                         .foregroundStyle(Theme.secondaryText)
                     }
                 }
-                .font(Theme.rounded(11, .medium))
+                .font(Theme.text(11, .medium))
                 .foregroundStyle(Theme.tertiaryText)
                 .padding(.horizontal, 4)
             }
@@ -125,14 +125,14 @@ struct TaskRow: View {
             if editing {
                 TextField("Task", text: _editText.binding)
                     .textFieldStyle(.plain)
-                    .font(Theme.rounded(13, .medium))
+                    .font(Theme.text(13, .medium))
                     .focused($editFocused)
                     .onSubmit(commitEdit)
                     .onAppear { editFocused = true }
                     .onChange(of: editFocused) { _, focused in if !focused { commitEdit() } }
             } else {
                 Text(item.title)
-                    .font(Theme.rounded(13, isCurrent ? .semibold : .medium))
+                    .font(Theme.text(13, isCurrent ? .semibold : .medium))
                     .foregroundStyle(item.isDone ? Theme.tertiaryText : Theme.primaryText)
                     .strikethrough(item.isDone, color: Theme.tertiaryText)
                     .lineLimit(1)
@@ -143,7 +143,7 @@ struct TaskRow: View {
 
             if item.pomodoros > 0 {
                 Text("🍅 \(item.pomodoros)")
-                    .font(Theme.rounded(11, .medium).monospacedDigit())
+                    .font(Theme.text(11, .medium).monospacedDigit())
                     .foregroundStyle(Theme.secondaryText)
             }
 
@@ -152,7 +152,7 @@ struct TaskRow: View {
                     withAnimation(Theme.quickSpring) { model.tasks.setCurrent(item.id) }
                 } label: {
                     Text("Focus on this")
-                        .font(Theme.rounded(11, .semibold))
+                        .font(Theme.text(11, .semibold))
                         .foregroundStyle(Theme.primaryText)
                         .padding(.horizontal, 8)
                         .frame(height: 22)

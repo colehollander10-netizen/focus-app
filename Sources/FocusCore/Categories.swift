@@ -47,7 +47,42 @@ public struct CategoryRule: Codable, Hashable, Sendable, Identifiable {
         CategoryRule(kind: .domain, pattern: domain, displayName: DomainNames.displayName(for: domain), category: category)
     }
 
-    public static let defaults: [CategoryRule] = [
+    /// Bump when `addedInV2`-style lists are added, so existing users get the new rules once.
+    public static let defaultsVersion = 2
+
+    /// Rules added after the first release: social media and shopping.
+    public static let addedInV2: [CategoryRule] = [
+        .domain("linkedin.com", .distracting),
+        .domain("threads.net", .distracting),
+        .domain("threads.com", .distracting),
+        .domain("bsky.app", .distracting),
+        .domain("snapchat.com", .distracting),
+        .domain("pinterest.com", .distracting),
+        .domain("tumblr.com", .distracting),
+        .domain("messenger.com", .distracting),
+        .domain("discord.com", .distracting),
+        .domain("9gag.com", .distracting),
+        .domain("amazon.com", .distracting),
+        .domain("ebay.com", .distracting),
+        .domain("etsy.com", .distracting),
+        .domain("walmart.com", .distracting),
+        .domain("target.com", .distracting),
+        .domain("bestbuy.com", .distracting),
+        .domain("temu.com", .distracting),
+        .domain("shein.com", .distracting),
+        .domain("aliexpress.com", .distracting),
+        .domain("costco.com", .distracting),
+        .domain("nike.com", .distracting),
+        .domain("stockx.com", .distracting),
+        .domain("craigslist.org", .distracting),
+        .domain("wayfair.com", .distracting),
+        .domain("zara.com", .distracting),
+        .app("com.apple.AppStore", "App Store", .distracting),
+    ]
+
+    public static let defaults: [CategoryRule] = v1Defaults + addedInV2
+
+    public static let v1Defaults: [CategoryRule] = [
         // Distracting sites
         .domain("x.com", .distracting),
         .domain("twitter.com", .distracting),
@@ -85,6 +120,10 @@ public struct CategoryRule: Codable, Hashable, Sendable, Identifiable {
         .app("com.todesktop.230313mzl4w4u92", "Cursor", .focus),
         .app("dev.zed.Zed", "Zed", .focus),
         .app("com.anthropic.claudefordesktop", "Claude", .focus),
+        .app("com.t3tools.t3code", "T3 Code", .focus),
+        .app("com.openai.codex", "Codex", .focus),
+        .app("com.openai.chat", "ChatGPT", .focus),
+        .app("md.obsidian", "Obsidian", .focus),
         .app("com.figma.Desktop", "Figma", .focus),
         .app("com.linear", "Linear", .focus),
         .app("notion.id", "Notion", .focus),

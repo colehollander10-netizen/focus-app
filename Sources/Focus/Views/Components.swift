@@ -40,7 +40,7 @@ struct VisualEffectBackground: NSViewRepresentable {
     }
 }
 
-/// Dark translucent surface with a hairline border and soft shadow.
+/// Liquid Glass surface (macOS 26+), with a blurred-material fallback for older systems.
 struct GlassSurface: ViewModifier {
     var cornerRadius: CGFloat
     var tint: Color = .clear
@@ -49,19 +49,31 @@ struct GlassSurface: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        content
-            .background(
-                ZStack {
-                    VisualEffectBackground(material: .hudWindow, cornerRadius: cornerRadius)
-                    shape.fill(Color.black.opacity(0.42))
-                    shape.fill(tint)
-                    // Subtle top sheen.
-                    shape.fill(LinearGradient(colors: [Color.white.opacity(0.06), .clear], startPoint: .top, endPoint: .center))
-                }
-                .clipShape(shape)
-            )
-            .overlay(shape.strokeBorder(borderColor, lineWidth: 1))
-            .shadow(color: .black.opacity(shadow ? 0.45 : 0), radius: 18, x: 0, y: 10)
+        if #available(macOS 26.0, *) {
+            content
+                // State color (amber, red, green) as a wash over the glass: the glass tint alone is too subtle.
+                .background(shape.fill(tint))
+                // Dark glass tint (Apple's guidance: tint the glass, don't paint under it) keeps white text
+                // readable on bright wallpapers.
+                .glassEffect(.regular.tint(Color.black.opacity(0.45)), in: shape)
+                .overlay(shape.strokeBorder(borderColor, lineWidth: borderColor == Theme.hairline ? 0.5 : 1))
+                .shadow(color: .black.opacity(shadow ? 0.28 : 0), radius: 22, x: 0, y: 12)
+        } else {
+            content
+                .background(
+                    ZStack {
+                        VisualEffectBackground(material: .hudWindow, cornerRadius: cornerRadius)
+                        shape.fill(LinearGradient(
+                            colors: [Color(white: 0.24).opacity(0.78), Color(white: 0.13).opacity(0.86)],
+                            startPoint: .top, endPoint: .bottom))
+                        shape.fill(tint)
+                        shape.fill(LinearGradient(colors: [Color.white.opacity(0.07), .clear], startPoint: .top, endPoint: .center))
+                    }
+                    .clipShape(shape)
+                )
+                .overlay(shape.strokeBorder(borderColor, lineWidth: 1))
+                .shadow(color: .black.opacity(shadow ? 0.45 : 0), radius: 18, x: 0, y: 10)
+        }
     }
 }
 
@@ -121,7 +133,7 @@ struct CapsuleButton: View {
                 if let systemName {
                     Image(systemName: systemName).font(.system(size: 11, weight: .bold))
                 }
-                Text(title).font(Theme.rounded(13, .semibold))
+                Text(title).font(Theme.text(13, .semibold))
             }
             .foregroundStyle(prominent ? Color.black : tint)
             .padding(.horizontal, 14)
@@ -319,22 +331,18 @@ struct UsageIcon: View {
     var key: UsageKey
     var name: String
     var size: CGFloat = 22
+    @ObservedObject private var favicons = FaviconStore.shared
 
     var body: some View {
         if let domain = key.domain {
             ZStack(alignment: .bottomTrailing) {
-                RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-                    .fill(Self.color(for: domain).gradient)
-                    .frame(width: size, height: size)
-                    .overlay(
-                        Text(String(name.prefix(1)).uppercased())
-                            .font(.system(size: size * 0.5, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
-                    )
+                siteTile(domain)
                 Image(nsImage: AppIconCache.shared.icon(for: key.bundleID))
                     .resizable()
-                    .frame(width: size * 0.55, height: size * 0.55)
-                    .offset(x: size * 0.18, y: size * 0.18)
+                    .interpolation(.high)
+                    .frame(width: size * 0.5, height: size * 0.5)
+                    .shadow(color: .black.opacity(0.45), radius: 1.5, y: 0.5)
+                    .offset(x: size * 0.2, y: size * 0.2)
             }
             .frame(width: size, height: size)
         } else {
@@ -342,6 +350,44 @@ struct UsageIcon: View {
                 .resizable()
                 .interpolation(.high)
                 .frame(width: size, height: size)
+        }
+    }
+
+    /// The site's logo: app-style icons edge to edge, transparent logos inset on a light tile.
+    /// A colored monogram shows until it loads, or if the site has no usable icon.
+    @ViewBuilder
+    private func siteTile(_ domain: String) -> some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+        if let icon = favicons.icon(for: domain) {
+            Group {
+                if icon.fullBleed {
+                    Image(nsImage: icon.image)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    Image(nsImage: icon.image)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .padding(size * 0.16)
+                        .background(Color(white: 0.97))
+                }
+            }
+            .frame(width: size, height: size)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.25), radius: 1.5, y: 0.5)
+            .transition(.opacity)
+        } else {
+            shape
+                .fill(Self.color(for: domain).gradient)
+                .frame(width: size, height: size)
+                .overlay(
+                    Text(String(name.prefix(1)).uppercased())
+                        .font(.system(size: size * 0.5, weight: .bold))
+                        .foregroundStyle(.white)
+                )
         }
     }
 

@@ -1,0 +1,232 @@
+#if canImport(AppKit)
+import AppKit
+import FocusCore
+import SwiftUI
+
+/// Hosts the callout that drops from the menu bar when you've been on a distracting app or site too long.
+struct NudgeRootView: View {
+    @EnvironmentObject var model: AppModel
+    var onSizeChange: @MainActor (CGSize) -> Void
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            if model.nudgeStage >= .callout, let activity = model.currentActivity {
+                NudgeView(activity: activity)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            } else if let recap = model.recap {
+                RecapView(recap: recap)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, Theme.shadowInset)
+        .padding(.top, 6)
+        .padding(.bottom, Theme.shadowInset + 8)
+        .frame(width: 400 + Theme.shadowInset * 2, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { onSizeChange(geo.size) }
+                    .onChange(of: geo.size) { _, newSize in onSizeChange(newSize) }
+            }
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .environment(\.colorScheme, .dark)
+        .animation(Theme.spring, value: model.nudgeStage >= .callout)
+        .animation(Theme.spring, value: model.recap)
+    }
+}
+
+struct NudgeView: View {
+    @EnvironmentObject var model: AppModel
+    var activity: CurrentActivity
+
+    var body: some View {
+        let angry = model.nudgeStage == .angry
+        let copy = NudgeCopy(
+            name: activity.name, round: model.engine.round, task: model.currentTask?.title,
+            streak: model.distractedStreak, roundTotal: model.roundSeconds(on: activity.key),
+            variant: model.nudgeVariant)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 12) {
+                UsageIcon(key: activity.key, name: activity.name, size: 38)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(angry ? copy.angryHeadline : copy.headline)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Theme.primaryText)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(angry ? copy.angryDetail : copy.detail)
+                        .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 8) {
+                CapsuleButton(title: model.backToWorkTitle, systemName: "arrow.uturn.backward", prominent: true, height: 32) {
+                    model.backToWork()
+                }
+                if activity.key.domain != nil, model.backToWorkClosesTab == false {
+                    CapsuleButton(title: "Close tab", systemName: "xmark", height: 32) {
+                        model.closeDistraction()
+                    }
+                }
+                Spacer(minLength: 0)
+                Button("5 more min") { model.snoozeDistraction() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.tertiaryText)
+                    .help("Stop nagging about \(activity.name) for 5 minutes. The time still counts as distracted.")
+            }
+        }
+        .padding(16)
+        .frame(width: 400)
+        .glassSurface(
+            cornerRadius: 22,
+            tint: angry ? Theme.glassAngry : Theme.glassWarn,
+            border: (angry ? Theme.angry : Theme.warning).opacity(angry ? 0.8 : 0.45))
+        .modifier(ShakeEffect(shakes: CGFloat(model.angerPulse)))
+        .animation(.easeInOut(duration: 0.5), value: model.angerPulse)
+        .animation(Theme.quickSpring, value: angry)
+    }
+}
+
+/// "Round 2 done" card with how it went and the obvious next step.
+struct RecapView: View {
+    @EnvironmentObject var model: AppModel
+    var recap: RoundRecap
+
+    var body: some View {
+        let engine = model.engine
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                ZStack {
+                    Circle().fill(Theme.focusGreen.opacity(0.18))
+                    Image(systemName: recap.setComplete ? "trophy.fill" : "checkmark")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Theme.focusGreen)
+                }
+                .frame(width: 38, height: 38)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(recap.setComplete ? "Set complete. That's \(model.rounds) rounds." : "Round \(recap.round) done.")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Theme.primaryText)
+                    Text(detail)
+                        .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(Theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Button { model.dismissRecap() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Theme.tertiaryText)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            if let title = recap.taskTitle {
+                taskQuestion(title)
+            }
+            HStack(spacing: 8) {
+                if engine.phase.isBreak && engine.isIdle {
+                    CapsuleButton(title: "Start \(engine.phase.title.lowercased())", systemName: "cup.and.saucer.fill", prominent: true, height: 32) {
+                        model.startOrResume(); model.dismissRecap()
+                    }
+                    CapsuleButton(title: "Skip break", height: 32) {
+                        model.skip(); model.startOrResume(); model.dismissRecap()
+                    }
+                } else if engine.phase.isBreak {
+                    CapsuleButton(title: "Nice", prominent: true, height: 32) { model.dismissRecap() }
+                    CapsuleButton(title: "Skip break", height: 32) { model.skip(); model.dismissRecap() }
+                } else {
+                    CapsuleButton(title: "Nice", prominent: true, height: 32) { model.dismissRecap() }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(16)
+        .frame(width: 400)
+        .glassSurface(cornerRadius: 22, tint: Theme.glassGood, border: Theme.focusGreen.opacity(0.35))
+    }
+
+    /// "Finish ‘X’?" Done marks it complete (the next open task becomes current); Keep going keeps it for the next round.
+    private func taskQuestion(_ title: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "scope")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Theme.focusGreen)
+                Text("Finish “\(title)”?")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.primaryText)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                CapsuleButton(title: "Done", systemName: "checkmark", height: 28) { model.finishRecapTask() }
+                CapsuleButton(title: "Keep going", systemName: "arrow.forward", height: 28) { model.keepRecapTask() }
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
+    }
+
+    private var detail: String {
+        var parts = [TimeText.short(recap.focusSeconds)]
+        if let percent = recap.percent { parts.append("\(percent)% focused") }
+        if let top = recap.topAppName { parts.append("mostly \(top)") }
+        switch recap.callouts {
+        case 0: parts.append("never called out")
+        case 1: parts.append("called out once")
+        default: parts.append("called out \(recap.callouts)×")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// The callout's lines. Picks one phrasing per distraction so the text doesn't flicker while it counts.
+struct NudgeCopy {
+    var name: String
+    var round: Int
+    var task: String?
+    var streak: TimeInterval
+    var roundTotal: TimeInterval
+    var variant: Int
+
+    private func pick(_ options: [String]) -> String { options[abs(variant) % options.count] }
+
+    var headline: String {
+        pick([
+            "Hey. That's \(name).",
+            "\(name)? In round \(round)?",
+            "Caught you on \(name).",
+            "This isn't the plan.",
+        ])
+    }
+
+    var detail: String {
+        if let task { return "You said you'd work on “\(task)”." }
+        return "\(TimeText.short(streak)) on \(name). Round \(round) is still running."
+    }
+
+    var angryHeadline: String {
+        pick([
+            "Still on \(name). Really?",
+            "Close \(name). Now.",
+            "I'm not mad. I'm disappointed.",
+            "\(name) is not your job.",
+        ])
+    }
+
+    var angryDetail: String {
+        "\(TimeText.short(roundTotal)) on \(name) this round. Every minute here comes out of your focus score."
+    }
+}
+#endif

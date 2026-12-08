@@ -3,7 +3,7 @@ import AppKit
 import FocusCore
 import SwiftUI
 
-/// Focus score card + apps used this session.
+/// One card: today's focus score on top, the apps and sites from this session below.
 struct SessionTabView: View {
     @EnvironmentObject var model: AppModel
 
@@ -12,45 +12,46 @@ struct SessionTabView: View {
         let entries = model.sessionEntries
         let total = entries.reduce(0) { $0 + $1.seconds }
 
-        VStack(alignment: .leading, spacing: 12) {
-            FocusScoreCard(breakdown: today, isAway: model.isAway)
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 0) {
+                FocusScoreHeader(breakdown: today, isAway: model.isAway)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 16)
+                    .padding(.bottom, 10)
 
-            HStack {
-                Text("This session")
-                    .font(Theme.rounded(12, .semibold))
-                    .foregroundStyle(Theme.secondaryText)
-                Spacer()
-                if total > 0 {
-                    Text(TimeText.short(total))
-                        .font(Theme.rounded(12, .medium).monospacedDigit())
-                        .foregroundStyle(Theme.tertiaryText)
-                }
-            }
-            .padding(.horizontal, 4)
-
-            if !model.settings.trackApps {
-                EmptyStateView(
-                    systemName: "eye.slash",
-                    title: "App tracking is off",
-                    message: "Turn it on in Settings to see where your focus time goes.")
-            } else if entries.isEmpty {
-                EmptyStateView(
-                    systemName: "square.stack.3d.up",
-                    title: model.engine.isFresh ? "Start a round to begin" : "Tracking your focus",
-                    message: "Apps and sites you use during focus rounds show up here.")
-            } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(spacing: 1) {
-                        ForEach(entries) { entry in
-                            AppUsageRow(
-                                entry: entry,
-                                total: total,
-                                category: model.category(for: entry.key),
-                                isLive: model.currentActivity?.key == entry.key && !model.isAway)
+                if !model.settings.trackApps {
+                    EmptyStateView(
+                        systemName: "eye.slash",
+                        title: "App tracking is off",
+                        message: "Turn it on in Settings to see where your focus time goes.")
+                } else if entries.isEmpty {
+                    EmptyStateView(
+                        systemName: model.engine.isFresh ? "play.circle" : "dot.radiowaves.left.and.right",
+                        title: model.engine.isFresh ? "Start a round to begin" : "Watching this round",
+                        message: "Apps and sites you use during focus rounds show up here. Right-click one to mark it Focus or Distracting.")
+                } else {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(spacing: 0) {
+                            let groups = UsageGroups(entries, live: model.isAway ? nil : model.currentActivity?.key)
+                            ForEach(groups.main) { entry in
+                                AppUsageRow(
+                                    entry: entry,
+                                    total: total,
+                                    category: model.category(for: entry.key),
+                                    isLive: model.currentActivity?.key == entry.key && !model.isAway)
+                            }
+                            if !groups.other.isEmpty {
+                                OtherUsageRow(entries: groups.other, total: total)
+                            }
                         }
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 8)
                     }
                 }
             }
+            .frame(maxHeight: .infinity, alignment: .top)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.hairline))
 
             if !model.deniedBrowsers.isEmpty && model.settings.trackBrowserDomains {
                 AutomationHint(browsers: model.deniedBrowsers) { model.retryBrowserPermissions() }
@@ -59,31 +60,33 @@ struct SessionTabView: View {
     }
 }
 
-struct FocusScoreCard: View {
+/// "92% focused   today" with a meter and a focused/distracted legend.
+struct FocusScoreHeader: View {
     var breakdown: FocusBreakdown
     var isAway: Bool
 
     var body: some View {
+        let hasData = breakdown.total > 0
         let percent = breakdown.percent
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text("\(percent)% focused")
-                    .font(Theme.rounded(15, .bold).monospacedDigit())
+                Text(hasData ? "\(percent)% focused" : "No focus yet")
+                    .font(Theme.text(20, .semibold).monospacedDigit())
                     .foregroundStyle(Theme.primaryText)
                     .contentTransition(.numericText())
                 Spacer()
                 if isAway {
                     Label("Away", systemImage: "moon.zzz.fill")
-                        .font(Theme.rounded(11, .semibold))
+                        .font(Theme.text(11, .semibold))
                         .foregroundStyle(Theme.secondaryText)
                         .padding(.trailing, 6)
                 }
                 Text("today")
-                    .font(Theme.rounded(12, .medium))
+                    .font(Theme.text(13, .medium))
                     .foregroundStyle(Theme.tertiaryText)
             }
-            MeterBar(fraction: breakdown.fraction, color: color(for: percent), height: 9)
-            if breakdown.total > 0 {
+            MeterBar(fraction: hasData ? breakdown.fraction : 0, color: color(for: percent), height: 8)
+            if hasData {
                 HStack(spacing: 12) {
                     legend(color: color(for: percent), label: "Focused \(TimeText.short(breakdown.focused))")
                     if breakdown.distracting > 0 {
@@ -92,9 +95,6 @@ struct FocusScoreCard: View {
                 }
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.fill))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.hairline))
         .animation(Theme.spring, value: percent)
     }
 
@@ -108,7 +108,7 @@ struct FocusScoreCard: View {
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(label)
-                .font(Theme.rounded(11, .medium).monospacedDigit())
+                .font(Theme.text(11, .medium).monospacedDigit())
                 .foregroundStyle(Theme.secondaryText)
         }
     }
@@ -126,7 +126,7 @@ struct AppUsageRow: View {
             CategoryDot(category: category)
             UsageIcon(key: entry.key, name: entry.displayName, size: 22)
             Text(entry.displayName)
-                .font(Theme.rounded(13, .medium))
+                .font(Theme.text(13, .medium))
                 .foregroundStyle(Theme.primaryText)
                 .lineLimit(1)
             if isLive {
@@ -137,10 +137,10 @@ struct AppUsageRow: View {
             }
             Spacer(minLength: 8)
             Text(TimeText.short(entry.seconds))
-                .font(Theme.rounded(12.5, .medium).monospacedDigit())
+                .font(Theme.text(12.5, .medium).monospacedDigit())
                 .foregroundStyle(Theme.secondaryText)
             Text("\(percent)%")
-                .font(Theme.rounded(12.5, .medium).monospacedDigit())
+                .font(Theme.text(12.5, .medium).monospacedDigit())
                 .foregroundStyle(Theme.tertiaryText)
                 .frame(width: 38, alignment: .trailing)
         }
@@ -166,6 +166,93 @@ struct AppUsageRow: View {
     }
 }
 
+/// Splits the list into rows worth showing and a folded "Other" group of short visits.
+struct UsageGroups {
+    static let threshold: TimeInterval = 60
+    static let minimumRows = 3
+
+    var main: [UsageEntry] = []
+    var other: [UsageEntry] = []
+
+    /// `entries` must be sorted longest first. Rows of a minute or more always show, and so does `live`.
+    /// The list shows at least three rows, and a single short row is never folded on its own.
+    init(_ entries: [UsageEntry], live: UsageKey?) {
+        for entry in entries {
+            if entry.seconds >= Self.threshold || entry.key == live || main.count < Self.minimumRows {
+                main.append(entry)
+            } else {
+                other.append(entry)
+            }
+        }
+        if other.count == 1 {
+            main += other
+            other = []
+        }
+    }
+}
+
+/// "Other · 6 apps and sites" with stacked icons. Click to expand.
+struct OtherUsageRow: View {
+    @EnvironmentObject var model: AppModel
+    var entries: [UsageEntry]
+    var total: TimeInterval
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _expanded = SwiftUICore.State(wrappedValue: false)
+    private var expanded: Bool { get { _expanded.wrappedValue } nonmutating set { _expanded.wrappedValue = newValue } }
+
+    var body: some View {
+        let seconds = entries.reduce(0) { $0 + $1.seconds }
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Circle().fill(Theme.tertiaryText.opacity(0.6)).frame(width: 7, height: 7)
+                HStack(spacing: -9) {
+                    ForEach(Array(entries.prefix(3).enumerated()), id: \.element.id) { index, entry in
+                        UsageIcon(key: entry.key, name: entry.displayName, size: 20)
+                            .zIndex(Double(3 - index))
+                    }
+                }
+                .frame(width: 22 + CGFloat(min(entries.count, 3) - 1) * 11, alignment: .leading)
+                Text("Other")
+                    .font(Theme.text(13, .medium))
+                    .foregroundStyle(Theme.primaryText)
+                Text("\(entries.count) under a minute")
+                    .font(Theme.text(12, .medium))
+                    .foregroundStyle(Theme.tertiaryText)
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Theme.tertiaryText)
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                Spacer(minLength: 8)
+                Text(TimeText.short(seconds))
+                    .font(Theme.text(12.5, .medium).monospacedDigit())
+                    .foregroundStyle(Theme.secondaryText)
+                Text("\(total > 0 ? Int((seconds / total * 100).rounded()) : 0)%")
+                    .font(Theme.text(12.5, .medium).monospacedDigit())
+                    .foregroundStyle(Theme.tertiaryText)
+                    .frame(width: 38, alignment: .trailing)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 34)
+            .contentShape(Rectangle())
+            .hoverHighlight()
+            .onTapGesture { withAnimation(Theme.quickSpring) { expanded.toggle() } }
+            .help(entries.map(\.displayName).joined(separator: ", "))
+
+            if expanded {
+                VStack(spacing: 0) {
+                    ForEach(entries) { entry in
+                        AppUsageRow(entry: entry, total: total, category: model.category(for: entry.key), isLive: false)
+                    }
+                }
+                .padding(.leading, 14)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .clipped()
+    }
+}
+
 struct EmptyStateView: View {
     var systemName: String
     var title: String
@@ -177,10 +264,10 @@ struct EmptyStateView: View {
                 .font(.system(size: 22, weight: .medium))
                 .foregroundStyle(Theme.tertiaryText)
             Text(title)
-                .font(Theme.rounded(13, .semibold))
+                .font(Theme.text(13, .semibold))
                 .foregroundStyle(Theme.secondaryText)
             Text(message)
-                .font(Theme.rounded(12))
+                .font(Theme.text(12))
                 .foregroundStyle(Theme.tertiaryText)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 280)
@@ -198,7 +285,7 @@ struct AutomationHint: View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
             Text("Allow Focus to read \(browsers.map(\.displayName).joined(separator: ", ")) tabs in Privacy › Automation.")
-                .font(Theme.rounded(11, .medium))
+                .font(Theme.text(11, .medium))
                 .foregroundStyle(Theme.secondaryText)
                 .lineLimit(2)
             Spacer(minLength: 4)
@@ -209,7 +296,7 @@ struct AutomationHint: View {
                 retry()
             }
             .buttonStyle(.plain)
-            .font(Theme.rounded(11, .bold))
+            .font(Theme.text(11, .bold))
             .foregroundStyle(Theme.primaryText)
         }
         .padding(10)

@@ -7,23 +7,17 @@ import SwiftUI
 @main
 struct FocusApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var model = AppModel.shared
 
     var body: some Scene {
-        MenuBarExtra {
-            MenuBarContent()
-                .environmentObject(model)
-        } label: {
-            MenuBarLabel()
-                .environmentObject(model)
-        }
-        .menuBarExtraStyle(.menu)
+        // Everything lives in the menu bar item (see MenuBarController). The settings
+        // window is managed by SettingsWindowController.
+        Settings { EmptyView() }
     }
 }
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var panelController: PanelController?
+    private var menuBar: MenuBarController?
     private var hotKeyObserver: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -32,12 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let model = AppModel.shared
         model.bootstrap()
+        menuBar = MenuBarController(model: model)
 
-        let controller = PanelController(model: model)
-        panelController = controller
-        controller.show()
-
-        HotKeyCenter.shared.onPress = { [weak self] in self?.panelController?.toggleFromHotKey() }
+        HotKeyCenter.shared.onPress = { [weak self] in self?.menuBar?.togglePanelFromHotKey() }
         HotKeyCenter.shared.register(model.settings.hotKey)
         hotKeyObserver = model.$settings
             .map(\.hotKey)
@@ -54,61 +45,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppModel.shared.setExpanded(true)
         return false
     }
-}
 
-/// Menu bar title: timer while a session is going, an icon otherwise.
-struct MenuBarLabel: View {
-    @EnvironmentObject var model: AppModel
-
-    var body: some View {
-        if model.engine.isFresh {
-            Image(systemName: "timer")
-        } else {
-            // A single Text: MenuBarExtra labels sometimes drop all but the first view of an HStack.
-            let icon = model.engine.phase == .focus ? "bolt.fill" : "cup.and.saucer.fill"
-            Text("\(Image(systemName: icon)) \(TimeText.clock(model.remaining))")
-                .monospacedDigit()
-        }
+    /// `focus://start`, `focus://pause`, `focus://toggle`, `focus://stop`, `focus://skip`, `focus://extend`,
+    /// `focus://open?tab=stats`, `focus://close`, for Raycast, Shortcuts or scripts.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { URLCommand.run(url, model: AppModel.shared) }
     }
 }
 
-/// Backup controls in the menu bar.
-struct MenuBarContent: View {
-    @EnvironmentObject var model: AppModel
-
-    var body: some View {
-        let engine = model.engine
-        Text("\(engine.phase.emoji) \(model.headerTitle)")
-        Text("\(TimeText.clock(model.remaining)) · \(model.nextTransitionText)")
-        Divider()
-        if engine.isIdle {
-            Button(model.startTitle) { model.startOrResume() }
-                .keyboardShortcut("s")
-        } else {
-            Button(engine.isRunning ? "Pause" : "Resume") { model.togglePause() }
-                .keyboardShortcut("p")
+enum URLCommand {
+    @MainActor
+    static func run(_ url: URL, model: AppModel) {
+        guard url.scheme?.lowercased() == "focus" else { return }
+        let command = (url.host ?? url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))).lowercased()
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String? {
+            guard let raw = query.first(where: { $0.name == name })?.value?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+            return raw
         }
-        Button("Skip to \(engine.nextPhase.title)") { model.skip() }
-        Button("Stop") { model.stop() }
-            .disabled(engine.isFresh)
-        Divider()
-        Button(model.isExpanded ? "Hide Panel" : "Show Panel") { model.toggleExpanded() }
-        Toggle("Show Floating Pill", isOn: Binding(
-            get: { model.settings.showPill },
-            set: { model.settings.showPill = $0 }))
-        Button("Settings…") { SettingsWindowController.shared.show() }
-            .keyboardShortcut(",")
-        Divider()
-        Button("Quit Focus") { NSApp.terminate(nil) }
-            .keyboardShortcut("q")
-    }
-}
-#else
-// Focus is a macOS app; on other platforms only FocusCore builds (for tests).
-@main
-enum FocusUnsupportedPlatform {
-    static func main() {
-        print("Focus requires macOS. Run `swift test` to exercise FocusCore.")
+        switch command {
+        case "start":
+            // focus://start?task=Write%20spec picks or creates that task, then starts.
+            if let task = value("task"), !model.engine.isRunning {
+                model.startRound(intention: task)
+            } else if !model.engine.isRunning {
+                model.startOrResume()
+            }
+        case "add":
+            // focus://add?title=Reply%20to%20Sam adds to the backlog without touching the timer.
+            if let title = value("title") { model.tasks.add(title) }
+        case "pause":
+            if model.engine.isRunning { model.togglePause() }
+        case "toggle":
+            model.togglePause()
+        case "stop":
+            model.stop()
+        case "skip":
+            model.skip()
+        case "extend":
+            model.extendFiveMinutes()
+        case "open":
+            if let name = value("tab")?.lowercased(),
+               let tab = PanelTab(rawValue: name) {
+                model.selectedTab = tab
+            }
+            model.panelTakesFocus = false
+            model.setExpanded(true)
+        case "close":
+            model.setExpanded(false)
+        case "settings":
+            SettingsWindowController.shared.show()
+        default:
+            break
+        }
     }
 }
 #endif

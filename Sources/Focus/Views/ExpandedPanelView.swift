@@ -10,27 +10,15 @@ struct ExpandedPanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            if let task = model.currentTask, model.engine.phase == .focus {
-                HStack(spacing: 6) {
-                    Image(systemName: "scope")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(model.accent)
-                    Text(task.title)
-                        .font(Theme.rounded(13, .medium))
-                        .foregroundStyle(Theme.secondaryText)
-                        .lineLimit(1)
-                }
-                .padding(.top, 10)
-                .padding(.leading, 4)
-                .transition(.opacity)
-            }
+            TaskSlot()
+                .padding(.top, 12)
             timerRow.padding(.top, 8)
             HStack {
                 Text(model.doneText)
                 Spacer()
                 Text(model.nextTransitionText)
             }
-            .font(Theme.rounded(12.5, .medium).monospacedDigit())
+            .font(Theme.text(12.5, .medium).monospacedDigit())
             .foregroundStyle(Theme.secondaryText)
             .padding(.top, 2)
 
@@ -68,7 +56,7 @@ struct ExpandedPanelView: View {
             HStack(spacing: 6) {
                 Text(model.engine.phase.emoji).font(.system(size: 13))
                 Text(model.headerTitle)
-                    .font(Theme.rounded(13, .semibold))
+                    .font(Theme.text(13, .semibold))
                     .foregroundStyle(Theme.primaryText)
                     .contentTransition(.interpolate)
             }
@@ -92,16 +80,15 @@ struct ExpandedPanelView: View {
         return HStack(alignment: .center) {
             HStack(alignment: .firstTextBaseline, spacing: 1) {
                 Text(parts.major)
-                    .font(.system(size: 76, weight: .bold, design: .rounded).monospacedDigit())
+                    .font(.system(size: 76, weight: .bold).monospacedDigit())
                     .foregroundStyle(Theme.primaryText)
                 Text(parts.minor)
-                    .font(.system(size: 36, weight: .semibold, design: .rounded).monospacedDigit())
+                    .font(.system(size: 36, weight: .semibold).monospacedDigit())
                     .foregroundStyle(Theme.tertiaryText)
             }
             .contentTransition(.numericText(countsDown: true))
             .animation(.snappy(duration: 0.3), value: TimeText.displaySeconds(model.remaining))
             .opacity(engine.isPaused ? 0.55 : 1)
-            .contextMenu { PillMenu().environmentObject(model) }
 
             Spacer(minLength: 12)
 
@@ -122,6 +109,8 @@ struct ExpandedPanelView: View {
                 .transition(.scale(scale: 0.9).combined(with: .opacity))
             } else {
                 HStack(spacing: 8) {
+                    CapsuleButton(title: "+5", height: 36) { model.extendFiveMinutes() }
+                        .help("Add 5 minutes to this \(engine.phase.title.lowercased())")
                     CircleIconButton(systemName: "forward.end.fill", size: 36, iconSize: 12, help: "Skip to \(engine.nextPhase.title)") {
                         model.skip()
                     }
@@ -132,7 +121,7 @@ struct ExpandedPanelView: View {
                     ) {
                         model.togglePause()
                     }
-                    CapsuleButton(title: "Stop", systemName: "stop.fill", height: 48) {
+                    CircleIconButton(systemName: "stop.fill", size: 36, iconSize: 12, help: "Stop and reset") {
                         model.stop()
                     }
                 }
@@ -159,13 +148,13 @@ struct PanelTabBar: View {
                         Text(tab.title)
                         if tab == .tasks && taskCount > 0 {
                             Text("\(taskCount)")
-                                .font(Theme.rounded(10, .bold).monospacedDigit())
+                                .font(Theme.text(10, .bold).monospacedDigit())
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .background(Capsule().fill(Color.white.opacity(selection == tab ? 0.2 : 0.1)))
                         }
                     }
-                    .font(Theme.rounded(12.5, .semibold))
+                    .font(Theme.text(12.5, .semibold))
                     .foregroundStyle(selection == tab ? Theme.primaryText : Theme.secondaryText)
                     .frame(maxWidth: .infinity)
                     .frame(height: 30)

@@ -101,7 +101,7 @@ public struct TaskList: Codable, Equatable, Sendable {
 
     @discardableResult
     public mutating func add(_ title: String, at now: Date = Date()) -> TaskItem? {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
         guard !trimmed.isEmpty else { return nil }
         let item = TaskItem(title: trimmed, createdAt: now)
         // New tasks go after the last open task, above completed ones.
@@ -164,6 +164,24 @@ public struct TaskList: Codable, Equatable, Sendable {
         guard i != j else { return }
         let item = items.remove(at: i)
         items.insert(item, at: j)
+    }
+
+    /// Make `title` the current task: reuse an open task with the same title, or add one.
+    /// An empty title clears the current task (a round with no task).
+    @discardableResult
+    public mutating func focus(on title: String, at now: Date = Date()) -> TaskItem? {
+        let trimmed = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+        guard !trimmed.isEmpty else {
+            currentTaskID = nil
+            return nil
+        }
+        if let existing = items.first(where: { !$0.isDone && $0.title.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            currentTaskID = existing.id
+            return existing
+        }
+        guard let item = add(trimmed, at: now) else { return nil }
+        currentTaskID = item.id
+        return item
     }
 
     public mutating func clearCompleted() {

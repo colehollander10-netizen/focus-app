@@ -1,18 +1,17 @@
 import Foundation
 
-public enum PillPosition: String, Codable, Sendable, CaseIterable, Identifiable {
-    case topCenter, topLeft, topRight
+/// Where Focus lives: in the menu bar, or as a floating glass pill at the top of the screen. Never both.
+public enum DisplayMode: String, Codable, Sendable, CaseIterable, Identifiable {
+    case menuBar, floatingPill
     public var id: String { rawValue }
     public var title: String {
         switch self {
-        case .topCenter: return "Top Center"
-        case .topLeft: return "Top Left"
-        case .topRight: return "Top Right"
+        case .menuBar: return "Menu bar"
+        case .floatingPill: return "Floating pill"
         }
     }
 }
 
-/// Global hotkey choices (a fixed list keeps the Carbon wrapper simple and conflict-free).
 public enum HotKeyPreset: String, Codable, Sendable, CaseIterable, Identifiable {
     case optionSpace, controlOptionSpace, commandShiftF, controlOptionF, none
     public var id: String { rawValue }
@@ -40,20 +39,25 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var breakEndSound: SoundChoice = .purr
     public var notificationsEnabled = true
     public var hotKey: HotKeyPreset = .optionSpace
-    public var pillPosition: PillPosition = .topCenter
-    public var showPill = true
+    public var displayMode: DisplayMode = .menuBar
     public var trackApps = true
-    public var trackBrowserDomains = false
-    public var distractionThreshold: TimeInterval = 20
+    public var trackBrowserDomains = true
+    /// Seconds on a distracting app or site before Focus calls it out.
+    public var distractionThreshold: TimeInterval = 15
+    /// Show the callout under the menu bar when distracted (otherwise only the menu bar item changes).
     public var nudgeOnDistraction = true
+    /// Close the distracting tab (or hide the distracting app) automatically if the callout is ignored.
+    public var strictMode = false
     public var idleThreshold: TimeInterval = 120
     public var rules: [CategoryRule] = CategoryRule.defaults
+    /// Which built-in rule list `rules` already includes (0 for settings saved before versioning).
+    public var defaultRulesVersion = CategoryRule.defaultsVersion
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case timer, soundsEnabled, focusEndSound, breakEndSound, notificationsEnabled, hotKey, pillPosition, showPill
-        case trackApps, trackBrowserDomains, distractionThreshold, nudgeOnDistraction, idleThreshold, rules
+        case timer, soundsEnabled, focusEndSound, breakEndSound, notificationsEnabled, hotKey, displayMode
+        case trackApps, trackBrowserDomains, distractionThreshold, nudgeOnDistraction, strictMode, idleThreshold, rules, defaultRulesVersion
     }
 
     public init(from decoder: Decoder) throws {
@@ -65,17 +69,33 @@ public struct AppSettings: Codable, Equatable, Sendable {
         breakEndSound = (try? c.decodeIfPresent(SoundChoice.self, forKey: .breakEndSound)) ?? d.breakEndSound
         notificationsEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .notificationsEnabled)) ?? d.notificationsEnabled
         hotKey = (try? c.decodeIfPresent(HotKeyPreset.self, forKey: .hotKey)) ?? d.hotKey
-        pillPosition = (try? c.decodeIfPresent(PillPosition.self, forKey: .pillPosition)) ?? d.pillPosition
-        showPill = (try? c.decodeIfPresent(Bool.self, forKey: .showPill)) ?? d.showPill
+        displayMode = (try? c.decodeIfPresent(DisplayMode.self, forKey: .displayMode)) ?? d.displayMode
         trackApps = (try? c.decodeIfPresent(Bool.self, forKey: .trackApps)) ?? d.trackApps
         trackBrowserDomains = (try? c.decodeIfPresent(Bool.self, forKey: .trackBrowserDomains)) ?? d.trackBrowserDomains
         distractionThreshold = (try? c.decodeIfPresent(TimeInterval.self, forKey: .distractionThreshold)) ?? d.distractionThreshold
         nudgeOnDistraction = (try? c.decodeIfPresent(Bool.self, forKey: .nudgeOnDistraction)) ?? d.nudgeOnDistraction
+        strictMode = (try? c.decodeIfPresent(Bool.self, forKey: .strictMode)) ?? d.strictMode
         idleThreshold = (try? c.decodeIfPresent(TimeInterval.self, forKey: .idleThreshold)) ?? d.idleThreshold
         rules = (try? c.decodeIfPresent([CategoryRule].self, forKey: .rules)) ?? d.rules
+        defaultRulesVersion = (try? c.decodeIfPresent(Int.self, forKey: .defaultRulesVersion)) ?? 0
     }
 
     public var categorizer: Categorizer { Categorizer(rules: rules) }
+
+    /// Add built-in rules introduced since these settings were saved, without overriding the user's
+    /// own choice for the same app or site. Returns true if anything changed.
+    @discardableResult
+    public mutating func addNewDefaultRules() -> Bool {
+        guard defaultRulesVersion < CategoryRule.defaultsVersion else { return false }
+        if defaultRulesVersion < 2 {
+            for rule in CategoryRule.addedInV2
+            where !rules.contains(where: { $0.kind == rule.kind && $0.pattern.lowercased() == rule.pattern.lowercased() }) {
+                rules.append(rule)
+            }
+        }
+        defaultRulesVersion = CategoryRule.defaultsVersion
+        return true
+    }
 
     /// Insert or replace the rule for the same kind+pattern.
     public mutating func setRule(_ rule: CategoryRule) {

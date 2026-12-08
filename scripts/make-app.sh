@@ -53,6 +53,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>$BUNDLE_ID</string>
+      <key>CFBundleURLSchemes</key><array><string>focus</string></array>
+    </dict>
+  </array>
   <key>NSAppleEventsUsageDescription</key><string>Focus reads the active tab's address in your browser to show which sites you used during focus rounds. Only the domain is stored, on this Mac.</string>
 </dict>
 </plist>
@@ -77,15 +84,36 @@ fi
 
 echo "▸ Installing to ${INSTALL_DIR}…"
 mkdir -p "$INSTALL_DIR"
+# Quit the normal way so the running round is saved, then wait for it to exit.
 if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
   osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || true
-  sleep 1
-  pkill -x "$APP_NAME" >/dev/null 2>&1 || true
+  for _ in {1..20}; do pgrep -x "$APP_NAME" >/dev/null 2>&1 || break; sleep 0.25; done
 fi
 rm -rf "$INSTALL_DIR/$APP_NAME.app"
 cp -R "$APP" "$INSTALL_DIR/"
 echo "✓ Installed $INSTALL_DIR/$APP_NAME.app"
 
-if [[ "${1:-}" == "--open" ]]; then
-  open "$INSTALL_DIR/$APP_NAME.app"
-fi
+# Run Focus as a launchd agent so it belongs to your login session, not to whichever
+# terminal or tool started it. Starts at login; restarts if it is killed or crashes;
+# a normal Quit (exit 0) stays quit.
+AGENT_LABEL="$BUNDLE_ID"
+AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
+mkdir -p "$HOME/Library/LaunchAgents"
+cat > "$AGENT_PLIST" <<AGENT
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$AGENT_LABEL</string>
+  <key>ProgramArguments</key><array><string>$INSTALL_DIR/$APP_NAME.app/Contents/MacOS/$APP_NAME</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ProcessType</key><string>Interactive</string>
+</dict>
+</plist>
+AGENT
+DOMAIN="gui/$(id -u)"
+launchctl bootout "$DOMAIN/$AGENT_LABEL" >/dev/null 2>&1 || true
+launchctl bootstrap "$DOMAIN" "$AGENT_PLIST"
+launchctl kickstart "$DOMAIN/$AGENT_LABEL" >/dev/null 2>&1 || true
+echo "✓ Running as launch agent $AGENT_LABEL"

@@ -1,5 +1,7 @@
 BUILD COMPLETE
 
+> **Update 2026-12-08:** the floating pill is gone. Focus now lives in the menu bar (see README). Notes below about the pill are historical.
+
 # Focus — build status
 
 _Last updated 2026-12-07. Every priority in BRIEF.md is implemented. Two review passes on the macOS layer

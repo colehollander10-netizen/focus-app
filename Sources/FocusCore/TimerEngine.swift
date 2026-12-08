@@ -233,4 +233,16 @@ extension TimerEngine {
         phaseStartedAt = nil
         phaseDuration = config.duration(for: phase)
     }
+
+    /// Add time to the phase in progress (running or paused). Returns false when nothing is in progress.
+    @discardableResult
+    public mutating func extend(by seconds: TimeInterval) -> Bool {
+        switch runState {
+        case .running(let deadline): runState = .running(deadline: deadline.addingTimeInterval(seconds))
+        case .paused(let remaining): runState = .paused(remaining: remaining + seconds)
+        case .idle: return false
+        }
+        phaseDuration += seconds
+        return true
+    }
 }

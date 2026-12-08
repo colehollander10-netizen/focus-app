@@ -80,12 +80,12 @@ struct GeneralSettings: View {
                 }
             }
 
-            Section("Window") {
-                Toggle("Show floating pill", isOn: $model.settings.showPill)
-                Picker("Pill position", selection: $model.settings.pillPosition) {
-                    ForEach(PillPosition.allCases) { Text($0.title).tag($0) }
+            Section("Display") {
+                Picker("Show Focus in", selection: $model.settings.displayMode) {
+                    ForEach(DisplayMode.allCases) { Text($0.title).tag($0) }
                 }
-                Picker("Toggle panel shortcut", selection: $model.settings.hotKey) {
+                .pickerStyle(.segmented)
+                Picker("Open Focus shortcut", selection: $model.settings.hotKey) {
                     ForEach(HotKeyPreset.allCases) { Text($0.title).tag($0) }
                 }
                 if HotKeyCenter.shared.registrationFailed {
@@ -160,7 +160,7 @@ struct TrackingSettings: View {
                 Toggle("Track apps during focus rounds", isOn: $model.settings.trackApps)
                 Toggle("Track website domains in browsers", isOn: $model.settings.trackBrowserDomains)
                     .disabled(!model.settings.trackApps)
-                Text("Reads the active tab's address in Safari, Chrome, Arc, Brave, Edge and Vivaldi via AppleScript. macOS asks once per browser for Automation permission. Only the domain is stored.")
+                Text("Reads the active tab's address in Dia, Safari, Chrome, Arc, Brave, Edge and Vivaldi via AppleScript. macOS asks once per browser for Automation permission. Only the domain is stored.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if !model.deniedBrowsers.isEmpty {
@@ -183,11 +183,17 @@ struct TrackingSettings: View {
                 Text("Everything stays on this Mac in ~/Library/Application Support/Focus.")
             }
 
-            Section("Distractions") {
-                Stepper(value: $model.settings.distractionThreshold, in: 5...600, step: 5) {
-                    LabeledContent("Nudge after", value: "\(Int(model.settings.distractionThreshold))s on a distracting app")
+            Section {
+                Stepper(value: $model.settings.distractionThreshold, in: 5...300, step: 5) {
+                    LabeledContent("Call me out after", value: "\(Int(model.settings.distractionThreshold))s on a distracting app or site")
                 }
-                Toggle("Show the app name in the pill when distracted", isOn: $model.settings.nudgeOnDistraction)
+                Toggle("Drop a callout from the menu bar", isOn: $model.settings.nudgeOnDistraction)
+                Toggle("Strict mode: close the tab or hide the app if I ignore it", isOn: $model.settings.strictMode)
+                    .disabled(!model.settings.nudgeOnDistraction)
+            } header: {
+                Text("Distractions")
+            } footer: {
+                Text("The menu bar timer turns orange as soon as you open a distracting app or site. After the delay, a callout drops down. At three times the delay it turns red, shakes, and keeps at it every 20 seconds.")
             }
 
             Section("Away") {

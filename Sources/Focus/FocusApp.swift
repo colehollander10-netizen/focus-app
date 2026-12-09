@@ -49,7 +49,7 @@ enum FocusMain {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarController?
-    private var hotKeyObserver: AnyCancellable?
+    private var hotKeyObservers: [AnyCancellable] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // No Dock icon even when launched outside the bundle (e.g. `swift run`).
@@ -59,13 +59,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.bootstrap()
         menuBar = MenuBarController(model: model)
 
-        HotKeyCenter.shared.onPress = { [weak self] in self?.menuBar?.togglePanelFromHotKey() }
-        HotKeyCenter.shared.register(model.settings.hotKey)
-        hotKeyObserver = model.$settings
-            .map(\.hotKey)
-            .removeDuplicates()
-            .dropFirst()
-            .sink { preset in HotKeyCenter.shared.register(preset) }
+        let keys = HotKeyCenter.shared
+        keys.onPress(.panel) { [weak self] in self?.menuBar?.togglePanelFromHotKey() }
+        keys.onPress(.pill) { model.togglePillHidden() }
+        keys.register(model.settings.hotKey, for: .panel)
+        keys.register(model.settings.pillHotKey, for: .pill)
+        hotKeyObservers = [
+            model.$settings.map(\.hotKey).removeDuplicates().dropFirst()
+                .sink { keys.register($0, for: .panel) },
+            model.$settings.map(\.pillHotKey).removeDuplicates().dropFirst()
+                .sink { keys.register($0, for: .pill) },
+        ]
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -125,10 +129,25 @@ enum URLCommand {
             }
             model.panelTakesFocus = false
             model.setExpanded(true)
+        case "pill":
+            // focus://pill?action=toggle|hide|show|reset
+            switch value("action")?.lowercased() ?? "toggle" {
+            case "hide": model.settings.pillHidden = true
+            case "show": model.settings.pillHidden = false
+            case "reset": model.resetPillPosition()
+            default: model.togglePillHidden()
+            }
         case "close":
             model.setExpanded(false)
+        case "copy-summary":
+            // Puts an image of today's stats on the clipboard.
+            DaySummaryImage.copyToday(from: model)
+        case "join":
+            // focus://join?code=k7qm-3xvd-9fhw-tz2p&server=https://… from a friend's invite.
+            if let code = value("code") { model.joinFriends(code: code, server: value("server")) }
         case "settings":
-            SettingsWindowController.shared.show()
+            // focus://settings?pane=friends opens a specific page.
+            SettingsWindowController.shared.show(pane: value("pane").flatMap { SettingsPage(rawValue: $0.lowercased()) })
         default:
             break
         }

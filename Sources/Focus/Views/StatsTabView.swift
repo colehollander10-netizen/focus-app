@@ -3,60 +3,58 @@ import Charts
 import FocusCore
 import SwiftUI
 
-/// Today's totals, a focus chart (today's rounds, or the last 7 days once there are two days of data), and today's top apps.
+/// Today's totals, this week's working days, and today's top apps.
 struct StatsTabView: View {
     @EnvironmentObject var model: AppModel
-    // CLT workaround for @State (see CLTStateCompat.swift)
-    private var _selectedDay = SwiftUICore.State<Date?>(wrappedValue: nil)
-    private var selectedDay: Date? { get { _selectedDay.wrappedValue } nonmutating set { _selectedDay.wrappedValue = newValue } }
 
     var body: some View {
         let summary = model.todaySummary
-        let days = model.lastSevenDays
+        let week = model.thisWeek
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 0) {
                     StatTile(title: "Focus today", value: TimeText.short(summary.focusSeconds))
                     StatTile(title: "Rounds", value: "\(summary.rounds)")
-                    StatTile(title: "Focused", value: "\(summary.breakdown.percent)%")
+                    StatTile(title: "Score", value: summary.breakdown.total > 0 ? "\(summary.breakdown.percent)%" : "–")
                     StatTile(title: "Streak", value: summary.streakDays == 1 ? "1 day" : "\(summary.streakDays) days")
                 }
 
+                Rectangle().fill(Theme.hairline).frame(height: 0.5)
                 VStack(alignment: .leading, spacing: 8) {
-                    // A week of mostly empty bars says nothing. Until there are two days to compare, chart today's rounds.
-                    let showWeek = days.filter { $0.focusSeconds > 0 }.count >= 2
-                    let rounds = StatsCalculator.records(model.history, on: model.now)
                     HStack {
-                        Text(showWeek ? "Last 7 days" : "Today")
-                            .font(Theme.text(12, .semibold))
+                        Text("This week")
+                            .font(Theme.sectionHeader)
                             .foregroundStyle(Theme.secondaryText)
                         Spacer()
-                        Text(showWeek ? selectionLabel(days) : todayLabel(rounds))
-                            .font(Theme.text(12, .medium).monospacedDigit())
-                            .foregroundStyle(Theme.primaryText.opacity(0.8))
+                        if !week.isEmpty {
+                            let total = week.reduce(0) { $0 + $1.focusSeconds }
+                            Text("\(TimeText.short(total)) · \(week.count) day\(week.count == 1 ? "" : "s")")
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.tertiaryText)
+                        }
                     }
-                    if showWeek {
-                        WeekChart(days: days, selectedDay: _selectedDay.binding)
-                            .frame(height: 120)
-                    } else if rounds.isEmpty {
-                        Text("Finish a round and it shows up here.")
-                            .font(Theme.text(12))
+                    if week.isEmpty {
+                        Text("Finish a round and this week starts filling in.")
+                            .font(Theme.text(11))
                             .foregroundStyle(Theme.tertiaryText)
-                            .frame(maxWidth: .infinity, minHeight: 120)
+                            .frame(maxWidth: .infinity, minHeight: WeekBars.height)
                     } else {
-                        TodayChart(records: rounds)
-                            .frame(height: 120)
+                        WeekBars(days: week, now: model.now)
                     }
                 }
-                .padding(14)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.fill))
+                .padding(.horizontal, 2)
 
                 if !summary.topApps.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Top today")
-                            .font(Theme.text(12, .semibold))
-                            .foregroundStyle(Theme.secondaryText)
-                            .padding(.horizontal, 4)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text("Top today")
+                                .font(Theme.sectionHeader)
+                                .foregroundStyle(Theme.secondaryText)
+                            Spacer()
+                            CopySummaryButton(height: 22)
+                        }
+                        .padding(.horizontal, 2)
+                        .padding(.bottom, 2)
                         let total = summary.topApps.reduce(0) { $0 + $1.seconds }
                         ForEach(summary.topApps.prefix(4)) { entry in
                             AppUsageRow(entry: entry, total: total, category: model.category(for: entry.key))
@@ -66,104 +64,51 @@ struct StatsTabView: View {
             }
         }
     }
-
-    private func todayLabel(_ records: [RoundRecord]) -> String {
-        let total = records.reduce(0) { $0 + $1.focusSeconds }
-        return records.isEmpty ? "" : "\(TimeText.short(total)) · \(records.count) round\(records.count == 1 ? "" : "s")"
-    }
-
-    private func selectionLabel(_ days: [DayStat]) -> String {
-        let total = days.reduce(0) { $0 + $1.focusSeconds }
-        guard let selectedDay, let day = days.first(where: { Calendar.current.isDate($0.day, inSameDayAs: selectedDay) }) else {
-            return "\(TimeText.short(total)) total"
-        }
-        let name = day.day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
-        return "\(name) · \(TimeText.short(day.focusSeconds)) · \(day.rounds) round\(day.rounds == 1 ? "" : "s")"
-    }
 }
 
-struct WeekChart: View {
+/// One bar per working day this week, left to right from Monday. The slots are sized for a five-day
+/// week, so Monday fills a fifth of the width and Friday all of it; weekend days add slots.
+struct WeekBars: View {
     var days: [DayStat]
-    @Binding var selectedDay: Date?
+    var now: Date
+    static let height: CGFloat = 104
+    private static let spacing: CGFloat = 8
 
     var body: some View {
-        Chart(days) { day in
-            BarMark(
-                x: .value("Day", day.day, unit: .day),
-                y: .value("Minutes", day.focusMinutes),
-                width: .ratio(0.5)
-            )
-            .cornerRadius(4)
-            .foregroundStyle(barColor(for: day))
-        }
-        .chartXSelection(value: $selectedDay)
-        .chartXAxis {
-            AxisMarks(values: .stride(by: .day)) { value in
-                AxisValueLabel(format: .dateTime.weekday(.narrow), centered: true)
-                    .foregroundStyle(Theme.tertiaryText)
-            }
-        }
-        .chartYAxis {
-            AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                    .foregroundStyle(Color.white.opacity(0.08))
-                AxisValueLabel {
-                    if let minutes = value.as(Double.self) {
-                        Text(minutes >= 60 ? "\(Int(minutes / 60))h" : "\(Int(minutes))m")
+        let slots = max(5, days.count)
+        let peak = max(days.map(\.focusSeconds).max() ?? 0, 3600)
+        GeometryReader { geo in
+            let width = (geo.size.width - Self.spacing * CGFloat(slots - 1)) / CGFloat(slots)
+            HStack(alignment: .bottom, spacing: Self.spacing) {
+                ForEach(days) { day in
+                    let isToday = Calendar.current.isDate(day.day, inSameDayAs: now)
+                    VStack(spacing: 4) {
+                        Text(Self.hours(day.focusSeconds))
+                            .font(Theme.caption)
+                            .foregroundStyle(isToday ? Theme.primaryText : Theme.secondaryText)
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(isToday ? Theme.tomato : Color.white.opacity(0.22))
+                            .frame(width: min(width, 24), height: max(4, (Self.height - 36) * CGFloat(day.focusSeconds / peak)))
+                        Text(day.day.formatted(.dateTime.weekday(.abbreviated)))
+                            .font(Theme.caption)
+                            .foregroundStyle(isToday ? Theme.secondaryText : Theme.tertiaryText)
                     }
+                    .frame(width: width)
+                    .help("\(day.day.formatted(.dateTime.weekday(.wide))): \(TimeText.short(day.focusSeconds)), \(day.rounds) round\(day.rounds == 1 ? "" : "s")")
+                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
                 }
-                .foregroundStyle(Theme.tertiaryText)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         }
-        .chartYScale(domain: 0...max(30, (days.map(\.focusMinutes).max() ?? 0) * 1.15))
+        .frame(height: Self.height)
+        .animation(Theme.spring, value: days.map(\.focusSeconds))
     }
 
-    private func barColor(for day: DayStat) -> Color {
-        let isToday = Calendar.current.isDateInToday(day.day)
-        if let selectedDay {
-            return Calendar.current.isDate(day.day, inSameDayAs: selectedDay) ? Theme.tomato : Theme.tomato.opacity(0.35)
-        }
-        return isToday ? Theme.tomato : Theme.tomato.opacity(0.55)
-    }
-}
-
-/// One bar per round today, labeled with its start time. Rounds you stopped early are dimmer.
-struct TodayChart: View {
-    var records: [RoundRecord]
-
-    var body: some View {
-        let sorted = records.sorted { $0.startedAt < $1.startedAt }
-        Chart(Array(sorted.enumerated()), id: \.element.id) { index, record in
-            BarMark(
-                x: .value("Round", index),
-                y: .value("Minutes", record.focusSeconds / 60),
-                width: .fixed(18)
-            )
-            .cornerRadius(4)
-            .foregroundStyle(record.completed ? Theme.tomato : Theme.tomato.opacity(0.4))
-        }
-        .chartXScale(domain: -0.6...(Double(max(sorted.count, 6)) - 0.4))
-        .chartXAxis {
-            AxisMarks(values: Array(sorted.indices)) { value in
-                AxisValueLabel(centered: false) {
-                    if let i = value.as(Int.self), sorted.indices.contains(i) {
-                        Text(sorted[i].startedAt, format: .dateTime.hour(.defaultDigits(amPM: .omitted)).minute())
-                    }
-                }
-                .foregroundStyle(Theme.tertiaryText)
-            }
-        }
-        .chartYAxis {
-            AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                    .foregroundStyle(Color.white.opacity(0.08))
-                AxisValueLabel {
-                    if let minutes = value.as(Double.self) { Text("\(Int(minutes))m") }
-                }
-                .foregroundStyle(Theme.tertiaryText)
-            }
-        }
-        .chartYScale(domain: 0...max(30, (sorted.map { $0.focusSeconds / 60 }.max() ?? 0) * 1.15))
+    /// "2.5h" from an hour up, "45m" below.
+    static func hours(_ seconds: TimeInterval) -> String {
+        guard seconds >= 3600 else { return "\(Int(seconds / 60))m" }
+        let h = seconds / 3600
+        return h.truncatingRemainder(dividingBy: 1) < 0.05 ? "\(Int(h))h" : String(format: "%.1fh", h)
     }
 }
 
@@ -172,21 +117,19 @@ struct StatTile: View {
     var value: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(value)
-                .font(Theme.text(17, .bold).monospacedDigit())
+                .font(Theme.text(15, .medium).monospacedDigit())
                 .foregroundStyle(Theme.primaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(title)
-                .font(Theme.text(11, .medium))
+                .font(Theme.text(10.5))
                 .foregroundStyle(Theme.tertiaryText)
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.fill))
+        .padding(.horizontal, 2)
     }
 }
 #endif

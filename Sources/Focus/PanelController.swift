@@ -97,6 +97,14 @@ final class MenuBarController: NSObject {
         NotificationCenter.default.addObserver(
             self, selector: #selector(screensChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        model.$settings
+            .map { [$0.pillHidden ? 1 : 0, $0.pillCenter?.x ?? -1, $0.pillCenter?.y ?? -1] }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in Task { @MainActor [weak self] in self?.refreshStage() } }
+            .store(in: &cancellables)
+        model.onPillDrag = { [weak self] phase in self?.pillDrag(phase) }
+
         installMonitors()
     }
 
@@ -188,6 +196,7 @@ final class MenuBarController: NSObject {
 
     /// Pill mode: hangs from the top center of the screen. Menu bar mode: hangs from the menu bar item.
     private func stageFrame(expanded: Bool) -> NSRect {
+        if pillMode { return pillStageFrame() }
         let size = stageSize(expanded: expanded)
         let screen = NSScreen.screens.first ?? NSScreen.main
         let visible = screen?.visibleFrame ?? .zero
@@ -226,13 +235,106 @@ final class MenuBarController: NSObject {
         }
     }
 
-    /// After the close animation: shrink to just the pill, or hide entirely in menu bar mode.
+    /// After the close animation: back to just the pill, or hide entirely in menu bar mode or when the pill is hidden.
     private func settleCollapsed() {
-        if pillMode {
-            stage.setFrame(stageFrame(expanded: false), display: true)
+        guard dragStart == nil else { return }
+        if pillMode && !model.settings.pillHidden {
+            stage.setFrame(pillStageFrame(), display: true)
             stage.orderFrontRegardless()
         } else {
             stage.orderOut(nil)
+        }
+    }
+
+    /// Re-place the stage after the pill moved, was hidden or shown, or the screens changed.
+    private func refreshStage() {
+        guard dragStart == nil else { return }
+        if model.isExpanded {
+            stage.setFrame(stageFrame(expanded: true), display: true)
+        } else {
+            settleCollapsed()
+        }
+    }
+
+    // MARK: - Floating pill placement
+
+    /// In pill mode the stage window keeps one size, open or closed. A resize re-lays out the content,
+    /// and SwiftUI animates that as the pill sliding. The empty part of the window is transparent,
+    /// so clicks there reach the app below.
+    private func pillStageFrame() -> NSRect {
+        let pill = pillRect()
+        let layout = stageLayout(for: pill)
+        if model.stageLayout != layout { model.stageLayout = layout }
+        let size = stageSize(expanded: true)
+        let x: CGFloat
+        switch layout.edge {
+        case .center: x = pill.midX - size.width / 2
+        case .leading: x = pill.minX - Theme.shadowInset
+        case .trailing: x = pill.maxX + Theme.shadowInset - size.width
+        }
+        let y = layout.panelAbove ? pill.minY - (Theme.shadowInset + 8) : pill.maxY + StageView.topPadding - size.height
+        return NSRect(x: round(x), y: round(y), width: size.width, height: size.height)
+    }
+
+    private var pillSize: CGSize {
+        let size = NSHostingView(rootView: PillView().environmentObject(model)).fittingSize
+        return CGSize(width: ceil(size.width), height: ceil(max(size.height, Theme.pillHeight)))
+    }
+
+    /// The pill's screen rect: the saved spot kept fully on a screen, or top center under the menu bar.
+    private func pillRect() -> NSRect {
+        let size = pillSize
+        if let saved = model.settings.pillCenter {
+            let center = NSPoint(x: saved.x, y: saved.y)
+            let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) ?? NSScreen.main ?? NSScreen.screens.first
+            // Anywhere below the menu bar, including over the Dock area; the pill floats above the Dock.
+            let visible = screen?.visibleFrame ?? .zero
+            let full = screen?.frame ?? .zero
+            let x = min(max(center.x - size.width / 2, full.minX + 4), full.maxX - 4 - size.width)
+            let y = min(max(center.y - size.height / 2, full.minY + 4), visible.maxY - StageView.topPadding - size.height)
+            return NSRect(x: x, y: y, width: size.width, height: size.height)
+        }
+        let screen = NSScreen.screens.first ?? NSScreen.main
+        let frame = screen?.frame ?? .zero
+        let top = (screen?.visibleFrame.maxY ?? frame.maxY) - StageView.topPadding
+        return NSRect(x: frame.midX - size.width / 2, y: top - size.height, width: size.width, height: size.height)
+    }
+
+    /// Open the panel above a pill in the lower half of the screen, and keep it on screen near the sides.
+    private func stageLayout(for pill: NSRect) -> StageLayout {
+        let center = NSPoint(x: pill.midX, y: pill.midY)
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? .zero
+        let half = Theme.panelWidth / 2
+        var layout = StageLayout()
+        layout.panelAbove = pill.midY < visible.midY
+        if pill.midX + half > visible.maxX { layout.edge = .trailing }
+        else if pill.midX - half < visible.minX { layout.edge = .leading }
+        return layout
+    }
+
+    private var dragStart: (mouse: NSPoint, origin: NSPoint, pill: NSRect)?
+
+    /// Drag the pill: the window follows the mouse; on release the spot is saved and the panel side recomputed.
+    private func pillDrag(_ phase: PillDragPhase) {
+        guard pillMode else { return }
+        let mouse = NSEvent.mouseLocation
+        switch phase {
+        case .changed:
+            if dragStart == nil {
+                let pill = pillRect()
+                if model.isExpanded { model.setExpanded(false) }
+                dragStart = (mouse, stage.frame.origin, pill)
+            }
+            guard let start = dragStart else { return }
+            stage.setFrameOrigin(NSPoint(x: start.origin.x + mouse.x - start.mouse.x,
+                                         y: start.origin.y + mouse.y - start.mouse.y))
+        case .ended:
+            guard let start = dragStart else { return }
+            dragStart = nil
+            let moved = start.pill.offsetBy(dx: mouse.x - start.mouse.x, dy: mouse.y - start.mouse.y)
+            model.settings.pillCenter = PillPoint(x: Double(moved.midX), y: Double(moved.midY))
+            refreshStage()
         }
     }
 
@@ -259,14 +361,11 @@ final class MenuBarController: NSObject {
 
     /// Where callouts hang from: under the pill in pill mode, under the menu bar item otherwise.
     private var calloutAnchor: NSRect {
-        guard pillMode else { return statusItemRect }
-        let screen = NSScreen.screens.first ?? NSScreen.main
-        let top = (screen?.visibleFrame.maxY ?? 0) - StageView.topPadding
-        return NSRect(x: (screen?.frame.midX ?? 0) - 1, y: top - Theme.pillHeight, width: 2, height: Theme.pillHeight)
+        pillMode ? pillRect() : statusItemRect
     }
 
     @objc private func screensChanged() {
-        if stage.isVisible { stage.setFrame(stageFrame(expanded: model.isExpanded), display: true) }
+        if stage.isVisible { refreshStage() }
         if nudgePanel.isVisible { nudgePanel.setFrame(calloutFrame(for: nudgeSize), display: true) }
     }
 
@@ -292,7 +391,11 @@ final class MenuBarController: NSObject {
         let visible = screen?.visibleFrame ?? .zero
         let w = ceil(size.width), h = ceil(size.height)
         let x = min(max(anchor.midX - w / 2, visible.minX), visible.maxX - w)
-        return NSRect(x: round(x), y: round(min(anchor.minY, visible.maxY) - h), width: w, height: h)
+        // A pill in the lower half gets its callouts above it, like its panel.
+        let y = pillMode && model.stageLayout.panelAbove
+            ? min(anchor.maxY, visible.maxY - h)
+            : min(anchor.minY, visible.maxY) - h
+        return NSRect(x: round(x), y: round(y), width: w, height: h)
     }
 
     private func nudgeChanged(_ show: Bool) {
@@ -381,6 +484,35 @@ final class ClosureMenuItem: NSMenuItem {
     @objc private func run() { handler() }
 }
 
+/// Panel placement around the floating pill: below it (pill near the top) or above it (pill in the lower half),
+/// and lined up with the pill's center, or with its leading or trailing edge when the pill is near a screen side.
+struct StageLayout: Equatable {
+    enum Edge { case leading, center, trailing }
+    var panelAbove = false
+    var edge: Edge = .center
+
+    var alignment: Alignment {
+        switch (edge, panelAbove) {
+        case (.leading, false): return .topLeading
+        case (.center, false): return .top
+        case (.trailing, false): return .topTrailing
+        case (.leading, true): return .bottomLeading
+        case (.center, true): return .bottom
+        case (.trailing, true): return .bottomTrailing
+        }
+    }
+
+    var horizontal: HorizontalAlignment {
+        switch edge {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
+        }
+    }
+}
+
+enum PillDragPhase { case changed, ended }
+
 /// The pill (in pill mode) and the panel, in one Liquid Glass container: in pill mode the panel grows out of
 /// the pill as one piece of glass; in menu bar mode it materializes under the menu bar item.
 struct StageView: View {
@@ -393,27 +525,32 @@ struct StageView: View {
 
     var body: some View {
         let pillMode = model.settings.displayMode == .floatingPill
+        let showPill = pillMode && !model.settings.pillHidden
         let open = expandedOverride ?? model.isExpanded
+        let layout = pillMode ? model.stageLayout : StageLayout()
         GlassStack(spacing: 14) {
-            VStack(spacing: 10) {
-                if pillMode {
+            VStack(alignment: layout.horizontal, spacing: 10) {
+                if open && layout.panelAbove { panel(pillMode: pillMode, anchor: .bottom) }
+                if showPill {
                     PillView().glassID("pill", in: glass)
                 }
-                if open {
-                    ExpandedPanelView()
-                        .glassID("panel", in: glass)
-                        .glassTransition(materialize: !pillMode)
-                        .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
-                }
+                if open && !layout.panelAbove { panel(pillMode: pillMode, anchor: .top) }
             }
         }
         .animation(open ? Theme.spring : .easeOut(duration: 0.2), value: open)
         .padding(.horizontal, Theme.shadowInset)
-        .padding(.top, Self.topPadding)
+        .padding(.top, layout.panelAbove ? Theme.shadowInset : Self.topPadding)
         .padding(.bottom, Theme.shadowInset + 8)
         .fixedSize()
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: layout.alignment)
         .environment(\.colorScheme, .dark)
+    }
+
+    private func panel(pillMode: Bool, anchor: UnitPoint) -> some View {
+        ExpandedPanelView()
+            .glassID("panel", in: glass)
+            .glassTransition(materialize: !pillMode)
+            .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: anchor)))
     }
 }
 

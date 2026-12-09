@@ -3,23 +3,21 @@ import AppKit
 import FocusCore
 import SwiftUI
 
-/// The tall card that drops down from the pill.
+/// The panel under the menu bar item (or the pill): timer on top, the round's task, then tabs.
 struct ExpandedPanelView: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            TaskSlot()
-                .padding(.top, 12)
-            timerRow.padding(.top, 8)
+            timerRow.padding(.top, 10)
             HStack {
                 Text(model.doneText)
                 Spacer()
                 Text(model.nextTransitionText)
             }
-            .font(Theme.text(12.5, .medium).monospacedDigit())
-            .foregroundStyle(Theme.secondaryText)
+            .font(Theme.caption)
+            .foregroundStyle(Theme.tertiaryText)
             .padding(.top, 2)
 
             SegmentedProgressBar(
@@ -27,43 +25,44 @@ struct ExpandedPanelView: View {
                 completed: model.engine.completedRounds,
                 currentProgress: model.progress,
                 inFocus: model.engine.phase == .focus && !model.engine.isIdle)
-                .padding(.top, 10)
+                .padding(.top, 8)
 
-            PanelTabBar(selection: $model.selectedTab, taskCount: model.tasks.openCount)
-                .padding(.top, 20)
+            TaskSlot().padding(.top, 12)
+
+            PanelTabBar(selection: $model.selectedTab, taskCount: model.tasks.openCount,
+                        friendsFocusing: model.friendsFocusingCount)
+                .padding(.top, 12)
 
             Group {
                 switch model.selectedTab {
                 case .session: SessionTabView()
                 case .tasks: TasksTabView()
+                case .friends: FriendsTabView()
                 case .stats: StatsTabView()
                 case .history: HistoryTabView()
                 }
             }
-            .frame(height: 300, alignment: .top)
-            .padding(.top, 14)
+            .frame(height: Theme.tabContentHeight, alignment: .top)
+            .padding(.top, 10)
             .transition(.opacity)
             .id(model.selectedTab)
         }
-        .padding(20)
+        .padding(Theme.panelPadding)
         .frame(width: Theme.panelWidth)
         .glassSurface(cornerRadius: Theme.panelCorner)
         .animation(Theme.quickSpring, value: model.selectedTab)
     }
 
     private var header: some View {
-        HStack {
-            HStack(spacing: 6) {
-                Text(model.headerTitle)
-                    .font(Theme.text(13, .semibold))
-                    .foregroundStyle(Theme.primaryText)
-                    .contentTransition(.interpolate)
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 30)
-            .background(Capsule().fill(Theme.fill))
-            .overlay(Capsule().strokeBorder(Theme.hairline))
-            .animation(Theme.quickSpring, value: model.headerTitle)
+        HStack(spacing: 6) {
+            Circle()
+                .fill(model.engine.isFresh ? Theme.tertiaryText : model.accent)
+                .frame(width: 6, height: 6)
+            Text(model.headerTitle)
+                .font(Theme.captionMedium)
+                .foregroundStyle(Theme.secondaryText)
+                .contentTransition(.interpolate)
+                .animation(Theme.quickSpring, value: model.headerTitle)
 
             Spacer()
 
@@ -71,67 +70,82 @@ struct ExpandedPanelView: View {
                 EndDayButton { model.endDay() }
                     .transition(.opacity)
             }
-            CircleIconButton(systemName: "gearshape.fill", size: 30, iconSize: 13, help: "Settings (⌘,)") {
+            CircleIconButton(systemName: "gearshape", size: 22, iconSize: 12, filled: false,
+                             foreground: Theme.secondaryText, help: "Settings (⌘,)") {
                 SettingsWindowController.shared.show()
             }
         }
+        .frame(height: 22)
     }
 
     private var timerRow: some View {
         let parts = TimeText.clockParts(model.remaining)
         let engine = model.engine
-        return HStack(alignment: .center) {
-            HStack(alignment: .firstTextBaseline, spacing: 1) {
+        return HStack(alignment: .center, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(parts.major)
-                    .font(.system(size: 76, weight: .bold).monospacedDigit())
                     .foregroundStyle(Theme.primaryText)
                 Text(parts.minor)
-                    .font(.system(size: 36, weight: .semibold).monospacedDigit())
                     .foregroundStyle(Theme.tertiaryText)
             }
+            .font(.system(size: 40, weight: .medium).monospacedDigit())
+            .kerning(-0.5)
             .contentTransition(.numericText(countsDown: true))
             .animation(.snappy(duration: 0.3), value: TimeText.displaySeconds(model.remaining))
-            .opacity(engine.isPaused ? 0.55 : 1)
+            .opacity(engine.isPaused ? 0.5 : 1)
 
             Spacer(minLength: 12)
 
-            if engine.isIdle {
-                HStack(spacing: 8) {
-                    if !engine.isFresh {
-                        CircleIconButton(systemName: "forward.end.fill", size: 36, iconSize: 12, help: "Skip to \(engine.nextPhase.title)") {
-                            model.skip()
-                        }
-                        CircleIconButton(systemName: "stop.fill", size: 36, iconSize: 12, help: "Reset") {
-                            model.stop()
-                        }
-                    }
-                    CapsuleButton(title: model.startTitle, systemName: "play.fill", prominent: true, height: 44) {
+            HStack(spacing: 6) {
+                if engine.isIdle {
+                    if !engine.isFresh { moreMenu }
+                    CapsuleButton(title: model.startTitle, systemName: "play.fill", prominent: true, height: 28) {
                         model.startOrResume()
                     }
-                }
-                .transition(.scale(scale: 0.9).combined(with: .opacity))
-            } else {
-                HStack(spacing: 8) {
-                    CapsuleButton(title: "+5", height: 36) { model.extendFiveMinutes() }
-                        .help("Add 5 minutes to this \(engine.phase.title.lowercased())")
-                    CircleIconButton(systemName: "forward.end.fill", size: 36, iconSize: 12, help: "Skip to \(engine.nextPhase.title)") {
-                        model.skip()
+                } else {
+                    moreMenu
+                    CircleIconButton(systemName: "stop.fill", size: 28, iconSize: 10, help: "Stop and reset") {
+                        model.stop()
                     }
                     CircleIconButton(
                         systemName: engine.isRunning ? "pause.fill" : "play.fill",
-                        size: 48, iconSize: 17,
+                        size: 28, iconSize: 11, foreground: .black, background: .white,
                         help: engine.isRunning ? "Pause (Space)" : "Resume (Space)"
                     ) {
                         model.togglePause()
                     }
-                    CircleIconButton(systemName: "stop.fill", size: 36, iconSize: 12, help: "Stop and reset") {
-                        model.stop()
-                    }
                 }
-                .transition(.scale(scale: 0.9).combined(with: .opacity))
             }
+            .transition(.opacity)
         }
         .animation(Theme.quickSpring, value: engine.isIdle)
+    }
+
+    /// Less frequent controls: +5 minutes, skip, reset.
+    private var moreMenu: some View {
+        let engine = model.engine
+        return Menu {
+            if !engine.isIdle {
+                Button("Add 5 Minutes") { model.extendFiveMinutes() }
+            }
+            Button("Skip to \(engine.nextPhase.title)") { model.skip() }
+            if engine.isIdle && !engine.isFresh {
+                Divider()
+                Button("Reset Session") { model.stop() }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.secondaryText)
+                .frame(width: 28, height: 28)
+                .contentShape(Circle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("More")
+        .accessibilityLabel("More")
     }
 }
 
@@ -145,7 +159,7 @@ struct EndDayButton: View {
     init(action: @escaping () -> Void) { self.action = action }
 
     var body: some View {
-        CapsuleButton(title: armed ? "End day? Click again" : "End day", tint: armed ? Theme.warning : .white, height: 30) {
+        Button {
             if armed {
                 armed = false
                 action()
@@ -156,52 +170,68 @@ struct EndDayButton: View {
                     withAnimation(Theme.quickSpring) { armed = false }
                 }
             }
+        } label: {
+            Text(armed ? "End day? Click again" : "End day")
+                .font(Theme.captionMedium)
+                .foregroundStyle(armed ? Theme.warning : Theme.secondaryText)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(Capsule().fill(armed ? Theme.warning.opacity(0.14) : Color.clear))
+                .contentShape(Capsule())
         }
+        .buttonStyle(PressScaleStyle())
         .help("Save this round, reset the timer, and see today's totals")
     }
 }
 
-/// Segmented capsule tab bar with a sliding highlight.
+/// Segmented tab bar with a sliding highlight, sized like a native small segmented control.
 struct PanelTabBar: View {
     @Binding var selection: PanelTab
     var taskCount: Int
+    var friendsFocusing: Int
     @Namespace private var namespace
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             ForEach(PanelTab.allCases) { tab in
                 Button {
                     withAnimation(Theme.quickSpring) { selection = tab }
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         Text(tab.title)
-                        if tab == .tasks && taskCount > 0 {
-                            Text("\(taskCount)")
-                                .font(Theme.text(10, .bold).monospacedDigit())
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(Color.white.opacity(selection == tab ? 0.2 : 0.1)))
-                        }
+                        badge(for: tab)
                     }
-                    .font(Theme.text(12.5, .semibold))
+                    .font(Theme.text(11.5, .medium))
                     .foregroundStyle(selection == tab ? Theme.primaryText : Theme.secondaryText)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 30)
+                    .frame(height: 22)
                     .background {
                         if selection == tab {
-                            Capsule()
-                                .fill(Color.white.opacity(0.14))
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.white.opacity(0.13))
+                                .shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
                                 .matchedGeometryEffect(id: "tab-highlight", in: namespace)
                         }
                     }
-                    .contentShape(Capsule())
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(3)
-        .background(Capsule().fill(Color.black.opacity(0.25)))
-        .overlay(Capsule().strokeBorder(Theme.hairline))
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).fill(Color.black.opacity(0.22)))
+    }
+
+    @ViewBuilder
+    private func badge(for tab: PanelTab) -> some View {
+        if tab == .tasks && taskCount > 0 {
+            Text("\(taskCount)")
+                .font(Theme.text(10, .medium).monospacedDigit())
+                .foregroundStyle(Theme.tertiaryText)
+        } else if tab == .friends && friendsFocusing > 0 {
+            // A friend is in a focus round right now.
+            Circle().fill(Theme.focusGreen).frame(width: 5, height: 5)
+        }
     }
 }
 #endif

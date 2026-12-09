@@ -9,3 +9,5 @@ overnight.log
 dist/
 ._*
 *.tar.gz
+server/node_modules/
+server/.wrangler/

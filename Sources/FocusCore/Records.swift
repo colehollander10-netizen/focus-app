@@ -84,19 +84,78 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// The task list plus which task the current round is attached to.
+/// The task list plus the tasks the current round is attached to.
+/// A round can focus on several tasks; the first one is the primary ("current") task.
 public struct TaskList: Codable, Equatable, Sendable {
+    public static let maxFocused = 3
+
     public var items: [TaskItem] = []
-    public var currentTaskID: UUID?
+    /// Focused open tasks, primary first. At most `maxFocused`.
+    public private(set) var focusIDs: [UUID] = []
 
     public init(items: [TaskItem] = [], currentTaskID: UUID? = nil) {
         self.items = items
-        self.currentTaskID = currentTaskID
+        self.focusIDs = currentTaskID.map { [$0] } ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey { case items, currentTaskID, focusIDs }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try c.decodeIfPresent([TaskItem].self, forKey: .items) ?? []
+        if let ids = try c.decodeIfPresent([UUID].self, forKey: .focusIDs) {
+            focusIDs = ids
+        } else {
+            focusIDs = (try c.decodeIfPresent(UUID.self, forKey: .currentTaskID)).map { [$0] } ?? []
+        }
+        let open = Set(items.filter { !$0.isDone }.map(\.id))
+        focusIDs = Array(focusIDs.filter { open.contains($0) }.prefix(Self.maxFocused))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(items, forKey: .items)
+        try c.encodeIfPresent(currentTaskID, forKey: .currentTaskID)
+        try c.encode(focusIDs, forKey: .focusIDs)
+    }
+
+    /// The primary task. Setting it replaces the whole focus set.
+    public var currentTaskID: UUID? {
+        get { focusIDs.first }
+        set { focusIDs = newValue.map { [$0] } ?? [] }
     }
 
     public var currentTask: TaskItem? {
         guard let id = currentTaskID else { return nil }
         return items.first { $0.id == id }
+    }
+
+    /// Every focused task, primary first.
+    public var focusedTasks: [TaskItem] {
+        focusIDs.compactMap { id in items.first { $0.id == id } }
+    }
+
+    public func isFocused(_ id: UUID) -> Bool { focusIDs.contains(id) }
+
+    public var canAddFocus: Bool { focusIDs.count < Self.maxFocused }
+
+    /// Add an open task to the focus set, or take it out. Returns false when the set is full.
+    @discardableResult
+    public mutating func toggleFocus(_ id: UUID) -> Bool {
+        if let i = focusIDs.firstIndex(of: id) {
+            focusIDs.remove(at: i)
+            return true
+        }
+        guard canAddFocus, let item = items.first(where: { $0.id == id }), !item.isDone else { return false }
+        focusIDs.append(id)
+        return true
+    }
+
+    /// Drop `id` from the focus set; fall back to the next open task only when nothing else is focused.
+    private mutating func unfocus(_ id: UUID) {
+        guard let i = focusIDs.firstIndex(of: id) else { return }
+        focusIDs.remove(at: i)
+        if focusIDs.isEmpty, let next = items.first(where: { !$0.isDone })?.id { focusIDs = [next] }
     }
 
     @discardableResult
@@ -119,14 +178,12 @@ public struct TaskList: Codable, Equatable, Sendable {
         // Completed tasks sink to the top of the done section; reopened ones go to the end of the open section.
         let boundary = items.lastIndex(where: { !$0.isDone }).map { $0 + 1 } ?? 0
         items.insert(item, at: boundary)
-        if item.isDone && currentTaskID == id {
-            currentTaskID = items.first(where: { !$0.isDone })?.id
-        }
+        if item.isDone { unfocus(id) }
     }
 
     public mutating func remove(_ id: UUID) {
         items.removeAll { $0.id == id }
-        if currentTaskID == id { currentTaskID = items.first(where: { !$0.isDone })?.id }
+        unfocus(id)
     }
 
     public mutating func rename(_ id: UUID, to title: String) {
@@ -176,7 +233,8 @@ public struct TaskList: Codable, Equatable, Sendable {
             return nil
         }
         if let existing = items.first(where: { !$0.isDone && $0.title.caseInsensitiveCompare(trimmed) == .orderedSame }) {
-            currentTaskID = existing.id
+            // Typing a task that is already in the focus set keeps the whole set.
+            if !isFocused(existing.id) { currentTaskID = existing.id }
             return existing
         }
         guard let item = add(trimmed, at: now) else { return nil }
@@ -188,9 +246,17 @@ public struct TaskList: Codable, Equatable, Sendable {
         items.removeAll { $0.isDone }
     }
 
+    /// Credit a completed round to every focused task.
     public mutating func creditPomodoro() {
-        guard let id = currentTaskID, let i = items.firstIndex(where: { $0.id == id }) else { return }
-        items[i].pomodoros += 1
+        for id in focusIDs {
+            if let i = items.firstIndex(where: { $0.id == id }) { items[i].pomodoros += 1 }
+        }
+    }
+
+    /// "Write report + Review PRs", for history and notifications.
+    public var focusTitle: String? {
+        let titles = focusedTasks.map(\.title)
+        return titles.isEmpty ? nil : titles.joined(separator: " + ")
     }
 
     public var openCount: Int { items.filter { !$0.isDone }.count }

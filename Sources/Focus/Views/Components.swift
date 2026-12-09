@@ -92,6 +92,8 @@ struct CircleIconButton: View {
     var iconSize: CGFloat? = nil
     var filled = true
     var foreground: Color = .white
+    /// A solid fill instead of the translucent one, for the primary control.
+    var background: Color? = nil
     var help: String? = nil
     var action: () -> Void
 
@@ -105,12 +107,19 @@ struct CircleIconButton: View {
                 .font(.system(size: iconSize ?? size * 0.42, weight: .semibold))
                 .foregroundStyle(foreground)
                 .frame(width: size, height: size)
-                .background(Circle().fill(filled ? (hovering ? Theme.fillHover : Theme.fill) : (hovering ? Theme.fill : Color.clear)))
+                .background(Circle().fill(fill))
                 .contentShape(Circle())
         }
         .buttonStyle(PressScaleStyle())
         .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hovering = h } }
         .help(help ?? "")
+        .accessibilityLabel(Text(help ?? systemName))
+    }
+
+    private var fill: Color {
+        if let background { return background.opacity(hovering ? 0.85 : 1) }
+        if filled { return hovering ? Theme.fillHover : Theme.fill }
+        return hovering ? Theme.fill : .clear
     }
 }
 
@@ -131,12 +140,12 @@ struct CapsuleButton: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 if let systemName {
-                    Image(systemName: systemName).font(.system(size: 11, weight: .bold))
+                    Image(systemName: systemName).font(.system(size: height <= 30 ? 9 : 11, weight: .bold))
                 }
-                Text(title).font(Theme.text(13, .semibold))
+                Text(title).font(Theme.text(height <= 30 ? 12 : 13, .semibold))
             }
             .foregroundStyle(prominent ? Color.black : tint)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, height <= 30 ? 12 : 14)
             .frame(height: height)
             .background(
                 Capsule().fill(prominent ? AnyShapeStyle(tint.opacity(hovering ? 0.88 : 1)) : AnyShapeStyle(hovering ? Theme.fillHover : Theme.fill))
@@ -159,7 +168,7 @@ struct PressScaleStyle: ButtonStyle {
 
 /// Row-style hover highlight for list items.
 struct HoverHighlight: ViewModifier {
-    var cornerRadius: CGFloat = 10
+    var cornerRadius: CGFloat = 6
     // CLT workaround for @State (see CLTStateCompat.swift)
     private var _hovering = SwiftUICore.State(wrappedValue: false)
     private var hovering: Bool { get { _hovering.wrappedValue } nonmutating set { _hovering.wrappedValue = newValue } }
@@ -172,7 +181,7 @@ struct HoverHighlight: ViewModifier {
 }
 
 extension View {
-    func hoverHighlight(cornerRadius: CGFloat = 10) -> some View { modifier(HoverHighlight(cornerRadius: cornerRadius)) }
+    func hoverHighlight(cornerRadius: CGFloat = 6) -> some View { modifier(HoverHighlight(cornerRadius: cornerRadius)) }
 }
 
 // MARK: - Progress
@@ -215,16 +224,16 @@ struct SegmentedProgressBar: View {
     var inFocus: Bool
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             ForEach(0..<max(total, 1), id: \.self) { i in
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.13))
-                        Capsule().fill(Color.white)
+                        Capsule().fill(Color.white.opacity(0.12))
+                        Capsule().fill(Color.white.opacity(0.9))
                             .frame(width: geo.size.width * fill(for: i))
                     }
                 }
-                .frame(height: 6)
+                .frame(height: 3)
                 .clipShape(Capsule())
             }
         }
@@ -279,17 +288,22 @@ struct PhaseGlyph: View {
             Circle()
                 .fill(LinearGradient(colors: [accent, accent.opacity(0.75)], startPoint: .top, endPoint: .bottom))
                 .padding(5)
-            Image(systemName: glyphName)
-                .font(.system(size: size * 0.3, weight: .heavy))
-                .foregroundStyle(.white)
+            if let glyphName {
+                Image(systemName: glyphName)
+                    .font(.system(size: size * 0.3, weight: .heavy))
+                    .foregroundStyle(.white)
+            } else {
+                Circle().fill(.white).frame(width: size * 0.2, height: size * 0.2)
+            }
         }
         .frame(width: size, height: size)
     }
 
-    private var glyphName: String {
+    /// nil draws the app's center dot.
+    private var glyphName: String? {
         if warning { return "exclamationmark" }
         switch phase {
-        case .focus: return "bolt.fill"
+        case .focus: return nil
         case .shortBreak: return "cup.and.saucer.fill"
         case .longBreak: return "leaf.fill"
         }
@@ -401,7 +415,7 @@ struct UsageIcon: View {
 struct CategoryDot: View {
     var category: AppCategory
     var body: some View {
-        Circle().fill(Theme.color(for: category)).frame(width: 7, height: 7)
+        Circle().fill(Theme.color(for: category)).frame(width: 5, height: 5)
     }
 }
 #endif

@@ -5,12 +5,13 @@ import FocusCore
 import SwiftUI
 
 enum PanelTab: String, CaseIterable, Identifiable {
-    case session, tasks, stats, history
+    case session, tasks, friends, stats, history
     var id: String { rawValue }
     var title: String {
         switch self {
         case .session: return "Session"
         case .tasks: return "Tasks"
+        case .friends: return "Friends"
         case .stats: return "Stats"
         case .history: return "History"
         }
@@ -109,9 +110,16 @@ final class AppModel: NSObject, ObservableObject {
     /// False when a script or link opens the panel: it then must not take keyboard focus
     /// from the app you're typing in (Space would start or pause the timer).
     var panelTakesFocus = true
+
+    /// Where the panel opens relative to the floating pill; set by the window controller from the pill's spot.
+    @Published var stageLayout = StageLayout()
+    /// Drag events from the pill; the window controller moves the window.
+    var onPillDrag: ((PillDragPhase) -> Void)?
     @Published var selectedTab: PanelTab = .session
 
     let store: JSONStore
+    let friends: FriendsClient
+    private var friendsForwarder: AnyCancellable?
     private let tracker = ActivityTracker()
     private let notifier = Notifier()
     private var sampler = UsageSampler(maxGap: 5)
@@ -133,6 +141,7 @@ final class AppModel: NSObject, ObservableObject {
     private override init() {
         let store = JSONStore.applicationSupport()
         self.store = store
+        self.friends = FriendsClient(store: store)
         var settings = store.load(AppSettings.self, from: StoreFile.settings) ?? AppSettings()
         if settings.addNewDefaultRules() { try? store.save(settings, to: StoreFile.settings) }
         self.settings = settings
@@ -141,6 +150,8 @@ final class AppModel: NSObject, ObservableObject {
         self.engine = TimerEngine(config: settings.timer)
         self.categorizer = settings.categorizer
         super.init()
+        // Views observe the model; pass friend updates through.
+        friendsForwarder = friends.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         monitor.threshold = settings.distractionThreshold
         tracker.browserTrackingEnabled = settings.trackBrowserDomains
         restoreSnapshot()
@@ -189,10 +200,10 @@ final class AppModel: NSObject, ObservableObject {
     /// Hover text for the menu bar item and the pill: phase, then the task, which stays out of the menu bar itself.
     var hoverText: String {
         guard !(engine.isIdle && engine.phase == .focus && engine.completedRounds == 0) else {
-            return currentTask.map { "Focus · next: \($0.title)" } ?? "Focus"
+            return tasks.focusTitle.map { "Focus · next: \($0)" } ?? "Focus"
         }
-        guard let task = currentTask else { return headerTitle }
-        return "\(headerTitle)\n\(engine.phase == .focus ? "◎" : "Up next:") \(task.title)"
+        guard let title = tasks.focusTitle else { return headerTitle }
+        return "\(headerTitle)\n\(engine.phase == .focus ? "◎" : "Up next:") \(title)"
     }
 
     /// "Break at 13:50" / "Focus at 14:05" / "Paused" / "Ready".
@@ -237,13 +248,28 @@ final class AppModel: NSObject, ObservableObject {
         return days
     }
 
+    /// This week's working days: Monday through today, only days with focus time.
+    var thisWeek: [DayStat] {
+        var calendar = Calendar.current
+        calendar.firstWeekday = 2 // Monday
+        guard let monday = calendar.dateInterval(of: .weekOfYear, for: now)?.start else { return [] }
+        return lastSevenDays.filter { $0.day >= monday && $0.focusSeconds >= 60 }
+    }
+
     /// Focus seconds in the current (unrecorded) round.
     var inProgressFocusSeconds: TimeInterval {
         engine.phase == .focus && !engine.isIdle ? engine.elapsed(at: now) : 0
     }
 
     /// Usage to show in the Session tab: this session, or today's if no session has run yet.
-    var sessionEntries: [UsageEntry] { sessionUsage.sorted }
+    /// Apps and sites in this session. Empty until a round starts, so a reset timer never shows old usage.
+    var sessionEntries: [UsageEntry] { engine.isFresh ? [] : sessionUsage.sorted }
+
+    /// Friends in a focus round right now (drives the dot on the Friends tab and the menu bar avatars).
+    var friendsFocusingCount: Int {
+        let now = friends.serverNow()
+        return friends.friends.filter { $0.activity(serverNow: now) == .focusing }.count
+    }
 
     var sessionBreakdown: FocusBreakdown { FocusBreakdown.of(sessionEntries, using: categorizer) }
 
@@ -357,9 +383,8 @@ final class AppModel: NSObject, ObservableObject {
         withAnimation(Theme.spring) { self.recap = recap }
     }
 
-    /// Mark the current task done mid-round; the next open task becomes current.
-    func finishCurrentTask() {
-        guard let id = tasks.currentTaskID else { return }
+    /// Mark a focused task done mid-round. When it was the only one, the next open task becomes current.
+    func finishTask(_ id: UUID) {
         withAnimation(Theme.quickSpring) { tasks.toggleDone(id) }
     }
 
@@ -388,6 +413,16 @@ final class AppModel: NSObject, ObservableObject {
         let now = Date()
         handle(engine.skip(at: now), now: now)
         commit(now)
+    }
+
+    /// Hide or show the floating pill (the pill shortcut). Showing it again keeps its spot.
+    func togglePillHidden() {
+        guard settings.displayMode == .floatingPill else { return }
+        settings.pillHidden.toggle()
+    }
+
+    func resetPillPosition() {
+        settings.pillCenter = nil
     }
 
     func toggleExpanded() {
@@ -483,6 +518,31 @@ final class AppModel: NSObject, ObservableObject {
         persistHistory()
     }
 
+    // MARK: - Time per task
+
+    private struct TaskTimeKey: Equatable { var count: Int; var first: UUID?; var last: UUID? }
+    private var taskTimeCache: (key: TaskTimeKey, seconds: [String: TimeInterval])?
+
+    /// Focus time recorded for a task, matched by title across all rounds.
+    /// A round on several tasks ("A + B") splits its time evenly between them.
+    func trackedSeconds(for task: TaskItem) -> TimeInterval {
+        let key = TaskTimeKey(count: history.count, first: history.first?.id, last: history.last?.id)
+        if taskTimeCache?.key != key {
+            var seconds: [String: TimeInterval] = [:]
+            for record in history {
+                guard let title = record.taskTitle, record.focusSeconds > 0 else { continue }
+                let titles = title.components(separatedBy: " + ")
+                for part in titles {
+                    seconds[part.lowercased(), default: 0] += record.focusSeconds / Double(titles.count)
+                }
+                // A single title that itself contains " + " still gets its full time.
+                if titles.count > 1 { seconds[title.lowercased(), default: 0] += record.focusSeconds }
+            }
+            taskTimeCache = (key, seconds)
+        }
+        return taskTimeCache?.seconds[task.title.lowercased()] ?? 0
+    }
+
     // MARK: - Tick
 
     @objc private func tickTimerFired() { tick() }
@@ -517,6 +577,58 @@ final class AppModel: NSObject, ObservableObject {
         }
         if engine.isRunning && now.timeIntervalSince(lastSnapshotAt) > 15 {
             saveSnapshot()
+        }
+        friends.tick(settings: settings.friends, status: friendStatus(at: now), now: now)
+    }
+
+    /// What friends see: whether you're focusing, today's focus time and today's focus score. Nothing else.
+    private func friendStatus(at now: Date) -> FriendStatus {
+        let activity: FriendActivity
+        if engine.isRunning {
+            switch engine.phase {
+            case .focus: activity = nudgeStage >= .callout ? .distracted : .focusing
+            case .shortBreak, .longBreak: activity = .onBreak
+            }
+        } else {
+            activity = .idle
+        }
+        let today = todayBreakdown
+        return FriendStatus(
+            activity: activity,
+            todayFocusSeconds: max(0, min(Int(todaySummary.focusSeconds), 86_400)),
+            focusPercent: today.total > 0 ? today.percent : nil)
+    }
+
+    /// Joins a friend group from a focus://join link. Links can come from anyone, so this asks first:
+    /// joining sends your status to the link's server.
+    func joinFriends(code: String, server: String?) {
+        let normalized = FriendCode.normalize(code)
+        guard FriendCode.isValid(normalized) else { return }
+        var friendSettings = settings.friends
+        let previous = friendSettings
+        friendSettings.code = normalized
+        if let server, !server.isEmpty { friendSettings.serverURL = server }
+        guard let host = friendSettings.server?.host else { return }
+        if previous.code == normalized && previous.server == friendSettings.server && previous.enabled { return }
+
+        let alert = NSAlert()
+        alert.messageText = "Join this friend group?"
+        alert.informativeText = "Everyone in the group will see whether you're focusing, your focus time today "
+            + "and your focus score, through \(host). App and site names stay on this Mac."
+            + (previous.isReady ? " You'll leave your current group." : "")
+        alert.addButton(withTitle: "Join")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        if previous.isReady { friends.leave(settings: previous) }
+        friendSettings.enabled = true
+        settings.friends = friendSettings
+        if friendSettings.trimmedName.isEmpty {
+            SettingsWindowController.shared.show(pane: .friends)
+        } else {
+            selectedTab = .friends
+            setExpanded(true)
         }
     }
 
@@ -650,7 +762,7 @@ final class AppModel: NSObject, ObservableObject {
         let record = RoundRecord(
             startedAt: summary.startedAt, endedAt: summary.endedAt, plannedSeconds: summary.planned,
             focusSeconds: summary.elapsed, completed: completed, roundIndex: summary.round,
-            taskTitle: tasks.currentTask?.title, usage: roundUsage.sorted, awaySeconds: roundAwaySeconds)
+            taskTitle: tasks.focusTitle, usage: roundUsage.sorted, awaySeconds: roundAwaySeconds)
         history.append(record)
         persistHistory()
         if completed { tasks.creditPomodoro() }
@@ -681,7 +793,7 @@ final class AppModel: NSObject, ObservableObject {
                 title: next == .longBreak ? "Set complete — long break" : "Round \(summary.round) complete",
                 body: "Nice work. Take \(mins) min\(mins == 1 ? "" : "s") to recharge.")
         case .shortBreak, .longBreak:
-            let task = tasks.currentTask.map { " · \($0.title)" } ?? ""
+            let task = tasks.focusTitle.map { " · \($0)" } ?? ""
             notify(title: "Back to focus", body: "Round \(engine.round) of \(rounds)\(task)")
         }
     }
@@ -734,6 +846,11 @@ final class AppModel: NSObject, ObservableObject {
 
     private func restoreSnapshot() {
         guard let snap = store.load(SessionSnapshot.self, from: StoreFile.snapshot) else { return }
+        // A new day starts a new session: a session saved on an earlier day is dropped unless a round is still running.
+        if !Calendar.current.isDateInToday(snap.savedAt), !snap.engine.isRunning {
+            store.remove(StoreFile.snapshot)
+            return
+        }
         var restored = snap.engine
         restored.updateConfig(settings.timer)
         let now = Date()

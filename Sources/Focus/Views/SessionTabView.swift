@@ -3,7 +3,7 @@ import AppKit
 import FocusCore
 import SwiftUI
 
-/// One card: today's focus score on top, the apps and sites from this session below.
+/// Today's focus score on top, the apps and sites from this session below. No nested card: rows sit on the panel.
 struct SessionTabView: View {
     @EnvironmentObject var model: AppModel
 
@@ -12,12 +12,23 @@ struct SessionTabView: View {
         let entries = model.sessionEntries
         let total = entries.reduce(0) { $0 + $1.seconds }
 
-        VStack(alignment: .leading, spacing: 10) {
+        if model.engine.isFresh {
+            EmptyStateView(
+                systemName: "play.circle",
+                title: "Start a round to begin",
+                message: "Your focus score and the apps you use show up here once you start focusing.")
+        } else {
+            sessionContent(today: today, entries: entries, total: total)
+        }
+    }
+
+    private func sessionContent(today: FocusBreakdown, entries: [UsageEntry], total: TimeInterval) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 0) {
                 FocusScoreHeader(breakdown: today, isAway: model.isAway)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 16)
-                    .padding(.bottom, 10)
+                    .padding(.horizontal, 2)
+                    .padding(.bottom, 8)
+                Rectangle().fill(Theme.hairline).frame(height: 0.5)
 
                 if !model.settings.trackApps {
                     EmptyStateView(
@@ -26,8 +37,8 @@ struct SessionTabView: View {
                         message: "Turn it on in Settings to see where your focus time goes.")
                 } else if entries.isEmpty {
                     EmptyStateView(
-                        systemName: model.engine.isFresh ? "play.circle" : "dot.radiowaves.left.and.right",
-                        title: model.engine.isFresh ? "Start a round to begin" : "Watching this round",
+                        systemName: "dot.radiowaves.left.and.right",
+                        title: "Watching this round",
                         message: "Apps and sites you use during focus rounds show up here. Right-click one to mark it Focus or Distracting.")
                 } else {
                     ScrollView(.vertical, showsIndicators: false) {
@@ -43,14 +54,11 @@ struct SessionTabView: View {
                                 OtherUsageRow(entries: groups.other, total: total)
                             }
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 8)
+                        .padding(.top, 4)
                     }
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.06)))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.hairline))
 
             if !model.deniedBrowsers.isEmpty && model.settings.trackBrowserDomains {
                 AutomationHint(browsers: model.deniedBrowsers) { model.retryBrowserPermissions() }
@@ -67,25 +75,27 @@ struct FocusScoreHeader: View {
     var body: some View {
         let hasData = breakdown.total > 0
         let percent = breakdown.percent
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(hasData ? "\(percent)% focused" : "No focus yet")
-                    .font(Theme.text(20, .semibold).monospacedDigit())
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(hasData ? "\(percent)% focused" : "No focus yet today")
+                    .font(Theme.title.monospacedDigit())
                     .foregroundStyle(Theme.primaryText)
                     .contentTransition(.numericText())
                 Spacer()
                 if isAway {
                     Label("Away", systemImage: "moon.zzz.fill")
-                        .font(Theme.text(11, .semibold))
+                        .font(Theme.captionMedium)
                         .foregroundStyle(Theme.secondaryText)
-                        .padding(.trailing, 6)
                 }
-                Text("today")
-                    .font(Theme.text(13, .medium))
-                    .foregroundStyle(Theme.tertiaryText)
+                if hasData {
+                    Text("Today")
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.tertiaryText)
+                }
             }
-            MeterBar(fraction: hasData ? breakdown.fraction : 0, color: color(for: percent), height: 8)
             if hasData {
+                MeterBar(fraction: breakdown.fraction, color: color(for: percent), height: 4)
+
                 HStack(spacing: 12) {
                     legend(color: color(for: percent), label: "Focused \(TimeText.short(breakdown.focused))")
                     if breakdown.distracting > 0 {
@@ -105,10 +115,10 @@ struct FocusScoreHeader: View {
 
     private func legend(color: Color, label: String) -> some View {
         HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 6, height: 6)
+            Circle().fill(color).frame(width: 5, height: 5)
             Text(label)
-                .font(Theme.text(11, .medium).monospacedDigit())
-                .foregroundStyle(Theme.secondaryText)
+                .font(Theme.caption)
+                .foregroundStyle(Theme.tertiaryText)
         }
     }
 }
@@ -120,24 +130,27 @@ struct AppUsageRow: View {
     var category: AppCategory
 
     var body: some View {
-        HStack(spacing: 10) {
-            CategoryDot(category: category)
-            UsageIcon(key: entry.key, name: entry.displayName, size: 22)
+        HStack(spacing: 8) {
+            UsageIcon(key: entry.key, name: entry.displayName, size: Theme.rowIcon)
             Text(entry.displayName)
-                .font(Theme.text(13, .medium))
+                .font(Theme.body)
                 .foregroundStyle(Theme.primaryText)
                 .lineLimit(1)
+            // Only distractions get a mark; a dot on every focus app is noise.
+            if category == .distracting {
+                CategoryDot(category: category).help(category.title)
+            }
             Spacer(minLength: 8)
             Text(TimeText.short(entry.seconds))
-                .font(Theme.text(12.5, .medium).monospacedDigit())
+                .font(Theme.caption)
                 .foregroundStyle(Theme.secondaryText)
             Text("\(percent)%")
-                .font(Theme.text(12.5, .medium).monospacedDigit())
+                .font(Theme.caption)
                 .foregroundStyle(Theme.tertiaryText)
-                .frame(width: 38, alignment: .trailing)
+                .frame(width: 32, alignment: .trailing)
         }
-        .padding(.horizontal, 8)
-        .frame(height: 34)
+        .padding(.horizontal, 6)
+        .frame(height: Theme.rowHeight)
         .contentShape(Rectangle())
         .hoverHighlight()
         .contextMenu {
@@ -195,37 +208,30 @@ struct OtherUsageRow: View {
     var body: some View {
         let seconds = entries.reduce(0) { $0 + $1.seconds }
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Circle().fill(Theme.tertiaryText.opacity(0.6)).frame(width: 7, height: 7)
-                HStack(spacing: -9) {
-                    ForEach(Array(entries.prefix(3).enumerated()), id: \.element.id) { index, entry in
-                        UsageIcon(key: entry.key, name: entry.displayName, size: 20)
-                            .zIndex(Double(3 - index))
-                    }
-                }
-                .frame(width: 22 + CGFloat(min(entries.count, 3) - 1) * 11, alignment: .leading)
-                Text("Other")
-                    .font(Theme.text(13, .medium))
-                    .foregroundStyle(Theme.primaryText)
-                Text("\(entries.count) under a minute")
-                    .font(Theme.text(12, .medium))
-                    .foregroundStyle(Theme.tertiaryText)
-                    .lineLimit(1)
+            HStack(spacing: 8) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 8, weight: .bold))
                     .foregroundStyle(Theme.tertiaryText)
                     .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .frame(width: Theme.rowIcon)
+                Text("Other")
+                    .font(Theme.body)
+                    .foregroundStyle(Theme.secondaryText)
+                Text("\(entries.count) under a minute")
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.tertiaryText)
+                    .lineLimit(1)
                 Spacer(minLength: 8)
                 Text(TimeText.short(seconds))
-                    .font(Theme.text(12.5, .medium).monospacedDigit())
+                    .font(Theme.caption)
                     .foregroundStyle(Theme.secondaryText)
                 Text("\(total > 0 ? Int((seconds / total * 100).rounded()) : 0)%")
-                    .font(Theme.text(12.5, .medium).monospacedDigit())
+                    .font(Theme.caption)
                     .foregroundStyle(Theme.tertiaryText)
-                    .frame(width: 38, alignment: .trailing)
+                    .frame(width: 32, alignment: .trailing)
             }
-            .padding(.horizontal, 8)
-            .frame(height: 34)
+            .padding(.horizontal, 6)
+            .frame(height: Theme.rowHeight)
             .contentShape(Rectangle())
             .hoverHighlight()
             .onTapGesture { withAnimation(Theme.quickSpring) { expanded.toggle() } }
@@ -237,7 +243,7 @@ struct OtherUsageRow: View {
                         AppUsageRow(entry: entry, total: total, category: model.category(for: entry.key))
                     }
                 }
-                .padding(.leading, 14)
+                .padding(.leading, 12)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
@@ -249,20 +255,28 @@ struct EmptyStateView: View {
     var systemName: String
     var title: String
     var message: String
+    /// Optional button under the message: title and action.
+    var action: (String, () -> Void)? = nil
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             Image(systemName: systemName)
-                .font(.system(size: 22, weight: .medium))
+                .font(.system(size: 17, weight: .regular))
                 .foregroundStyle(Theme.tertiaryText)
+                .padding(.bottom, 2)
             Text(title)
-                .font(Theme.text(13, .semibold))
+                .font(Theme.bodyMedium)
                 .foregroundStyle(Theme.secondaryText)
             Text(message)
-                .font(Theme.text(12))
+                .font(Theme.text(11))
                 .foregroundStyle(Theme.tertiaryText)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 280)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 240)
+            if let action {
+                CapsuleButton(title: action.0, height: 24, action: action.1)
+                    .padding(.top, 6)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -291,8 +305,8 @@ struct AutomationHint: View {
             .font(Theme.text(11, .bold))
             .foregroundStyle(Theme.primaryText)
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.warning.opacity(0.12)))
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).fill(Theme.warning.opacity(0.12)))
     }
 }
 #endif

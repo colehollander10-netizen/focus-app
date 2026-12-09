@@ -12,14 +12,15 @@ struct TasksTabView: View {
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(Theme.secondaryText)
-                TextField("Add to the backlog and press Return", text: _draft.binding)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.tertiaryText)
+                    .frame(width: 16)
+                TextField("Add a task", text: _draft.binding)
                     .textFieldStyle(.plain)
-                    .font(Theme.text(13, .medium))
+                    .font(Theme.body)
                     .foregroundStyle(Theme.primaryText)
                     .focused($fieldFocused)
                     .onSubmit(addDraft)
@@ -32,12 +33,9 @@ struct TasksTabView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.fill))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(fieldFocused ? model.accent.opacity(0.6) : Theme.hairline))
+            .padding(.horizontal, 6)
+            .frame(height: Theme.rowHeight)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(fieldFocused ? Theme.fill : Color.clear))
 
             if model.tasks.items.isEmpty {
                 EmptyStateView(
@@ -47,7 +45,7 @@ struct TasksTabView: View {
             } else {
                 List {
                     ForEach(model.tasks.items) { item in
-                        TaskRow(item: item, isCurrent: model.tasks.currentTaskID == item.id)
+                        TaskRow(item: item, isCurrent: model.tasks.isFocused(item.id))
                             .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
@@ -58,7 +56,7 @@ struct TasksTabView: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
-                .environment(\.defaultMinListRowHeight, 34)
+                .environment(\.defaultMinListRowHeight, Theme.rowHeight)
 
                 HStack {
                     Text("\(model.tasks.openCount) open · drag to reorder")
@@ -71,9 +69,9 @@ struct TasksTabView: View {
                         .foregroundStyle(Theme.secondaryText)
                     }
                 }
-                .font(Theme.text(11, .medium))
+                .font(Theme.caption)
                 .foregroundStyle(Theme.tertiaryText)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 6)
             }
         }
     }
@@ -102,22 +100,26 @@ struct TaskRow: View {
     private var editText: String { get { _editText.wrappedValue } nonmutating set { _editText.wrappedValue = newValue } }
     @FocusState private var editFocused: Bool
 
+    /// With something already focused, the hover button adds to the set instead of replacing it.
+    private var addsToFocus: Bool { !model.tasks.focusIDs.isEmpty }
+
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Button {
                 withAnimation(Theme.quickSpring) { model.tasks.toggleDone(item.id) }
             } label: {
                 ZStack {
                     Circle()
-                        .strokeBorder(item.isDone ? Color.clear : Color.white.opacity(0.35), lineWidth: 1.5)
+                        .strokeBorder(item.isDone ? Color.clear : Color.white.opacity(0.3), lineWidth: 1)
                     if item.isDone {
-                        Circle().fill(Theme.focusGreen)
+                        Circle().fill(Color.white.opacity(0.35))
                         Image(systemName: "checkmark")
-                            .font(.system(size: 9, weight: .heavy))
-                            .foregroundStyle(.black)
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundStyle(.black.opacity(0.8))
                     }
                 }
-                .frame(width: 18, height: 18)
+                .frame(width: 14, height: 14)
+                .frame(width: 16)
                 .contentShape(Circle())
             }
             .buttonStyle(PressScaleStyle())
@@ -125,14 +127,14 @@ struct TaskRow: View {
             if editing {
                 TextField("Task", text: _editText.binding)
                     .textFieldStyle(.plain)
-                    .font(Theme.text(13, .medium))
+                    .font(Theme.body)
                     .focused($editFocused)
                     .onSubmit(commitEdit)
                     .onAppear { editFocused = true }
                     .onChange(of: editFocused) { _, focused in if !focused { commitEdit() } }
             } else {
                 Text(item.title)
-                    .font(Theme.text(13, isCurrent ? .semibold : .medium))
+                    .font(isCurrent ? Theme.bodyMedium : Theme.body)
                     .foregroundStyle(item.isDone ? Theme.tertiaryText : Theme.primaryText)
                     .strikethrough(item.isDone, color: Theme.tertiaryText)
                     .lineLimit(1)
@@ -141,34 +143,44 @@ struct TaskRow: View {
 
             Spacer(minLength: 6)
 
-            if item.pomodoros > 0 {
-                Label("\(item.pomodoros)", systemImage: "timer")
-                    .labelStyle(.titleAndIcon)
-                    .font(Theme.text(11, .medium).monospacedDigit())
-                    .foregroundStyle(Theme.secondaryText)
-                    .help("\(item.pomodoros) round\(item.pomodoros == 1 ? "" : "s") spent on this")
+            let tracked = model.trackedSeconds(for: item)
+            if tracked >= 60 || item.pomodoros > 0 {
+                Text(TimeText.short(tracked))
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.tertiaryText)
+                    .help("\(TimeText.short(tracked)) focused on this across \(item.pomodoros) completed round\(item.pomodoros == 1 ? "" : "s")")
             }
 
-            if hovering && !item.isDone && !isCurrent {
+            if hovering && !item.isDone && !isCurrent && (addsToFocus ? model.tasks.canAddFocus : true) {
                 Button {
-                    withAnimation(Theme.quickSpring) { model.tasks.setCurrent(item.id) }
+                    withAnimation(Theme.quickSpring) {
+                        if addsToFocus { model.tasks.toggleFocus(item.id) } else { model.tasks.setCurrent(item.id) }
+                    }
                 } label: {
-                    Text("Focus on this")
-                        .font(Theme.text(11, .semibold))
-                        .foregroundStyle(Theme.primaryText)
-                        .padding(.horizontal, 8)
-                        .frame(height: 22)
-                        .background(Capsule().fill(Theme.fillHover))
+                    Text(addsToFocus ? "Add to focus" : "Focus on this")
+                        .font(Theme.captionMedium)
+                        .foregroundStyle(Theme.secondaryText)
+                        .padding(.horizontal, 7)
+                        .frame(height: 20)
+                        .background(Capsule().fill(Theme.fill))
                 }
                 .buttonStyle(.plain)
                 .transition(.opacity)
             }
 
             if isCurrent && !item.isDone {
-                Image(systemName: "scope")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(model.accent)
-                    .help("Current task")
+                Button {
+                    withAnimation(Theme.quickSpring) { _ = model.tasks.toggleFocus(item.id) }
+                } label: {
+                    Image(systemName: "scope")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(model.accent)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Focusing on this. Click to stop.")
+                .accessibilityLabel("Stop focusing on \(item.title)")
             }
 
             if hovering {
@@ -176,25 +188,30 @@ struct TaskRow: View {
                     withAnimation(Theme.quickSpring) { model.tasks.remove(item.id) }
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(Theme.tertiaryText)
-                        .frame(width: 18, height: 18)
+                        .frame(width: 16, height: 16)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("Delete")
             }
         }
-        .padding(.horizontal, 8)
-        .frame(height: 34)
+        .padding(.horizontal, 6)
+        .frame(height: Theme.rowHeight)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isCurrent && !item.isDone ? model.accent.opacity(0.12) : (hovering ? Theme.fill : Color.clear)))
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isCurrent && !item.isDone ? model.accent.opacity(0.10) : (hovering ? Theme.fill : Color.clear)))
         .contentShape(Rectangle())
         .onHover { h in withAnimation(.easeOut(duration: 0.1)) { hovering = h } }
         .contextMenu {
             if !item.isDone {
-                Button("Focus on This") { model.tasks.setCurrent(item.id) }
+                Button("Focus Only on This") { model.tasks.setCurrent(item.id) }
+                if isCurrent {
+                    Button("Stop Focusing on This") { model.tasks.toggleFocus(item.id) }
+                } else if model.tasks.canAddFocus && !model.tasks.focusIDs.isEmpty {
+                    Button("Add to Focus") { model.tasks.toggleFocus(item.id) }
+                }
             }
             Button(item.isDone ? "Mark as Not Done" : "Mark as Done") { model.tasks.toggleDone(item.id) }
             Button("Rename") { beginEdit() }

@@ -1,10 +1,19 @@
-# Focus: personal macOS focus timer
+# Focus
 
-A native macOS focus/Pomodoro app that lives in the menu bar. During a session the menu bar item is a
-small dark pill (ring · countdown · round dots). Click it for a drop-down panel with Session, Tasks,
-Stats and History tabs. If you drift to a distracting app or site (X, YouTube, Reddit…) during a
-focus round, the pill turns orange, then a callout drops down, then it turns red and shakes. Swift package with a `FocusCore` library
-(timer engine, usage tracking, stats, persistence) and a `Focus` AppKit/SwiftUI app.
+A native macOS focus timer that watches what you actually do during a round. It lives in the menu bar
+(or as a floating Liquid Glass pill you can drag anywhere). If you drift to X, YouTube or Reddit
+mid-round, the pill turns orange, then a callout drops down, then it turns red and shakes.
+
+- **Pomodoro rounds** with tasks: focus on one thing, or up to three at once.
+- **Per-app and per-site tracking**: see where each round really went, with a focus score.
+- **Tasks** with time tracked per task, **Stats** for the week, and **History** of every round.
+- **Friends**: see who else is focusing right now. Only your status, focus time and score are shared.
+  App names, sites and tasks never leave your Mac.
+- **End-of-day card** you can copy as an image.
+- Keyboard-first: global hotkeys, `focus://` URL commands for Raycast and Shortcuts.
+
+Swift package with a `FocusCore` library (timer engine, usage tracking, stats, persistence) and a
+`Focus` AppKit/SwiftUI app. macOS 14 or later.
 
 ## Build and run on your Mac
 
@@ -42,14 +51,45 @@ right-click for quick controls, or press ⌥Space from anywhere.
 - Right-click any app or site in the Session tab to mark it Focus, Neutral or Distracting.
 - Strict mode (Settings › Tracking) closes the distracting tab or hides the app if you ignore the callout.
 
+## Friends
+
+The **Friends** tab shows friends who use Focus: their photo, whether they're focusing, distracted, on a
+break or not focusing, their focus time today, and their focus score. Friends who are focusing also show as
+small photos next to the timer in the menu bar.
+
+What friends see of you: your name, your photo, that same status, your focus time today and your score.
+App and site names, tasks and timers never leave your Mac. Set your photo in *Settings › Friends*: choose a
+file, or paste your Slack photo link (in Slack, right-click your profile photo › Copy Image Address).
+
+**Set up a group:** open *Settings › Friends*, turn on sharing, enter your name and the server address,
+click **New** to make a friend code, then **Copy Link** and send the link to your friend. When they open the
+link on their Mac (`focus://join?code=…&server=…`), Focus joins the same group. Anyone with the code can
+join, so share it like a password. **Leave** removes you from the group.
+
+**The server** is a small Cloudflare Worker in `server/` (one Durable Object per friend code; it keeps only
+each member's latest status and a 160 px photo, and drops members who have been silent for 7 days). To run your own:
+
+```bash
+cd server
+npm install
+npx wrangler login        # once
+npx wrangler deploy       # prints https://focus-friends.<your-subdomain>.workers.dev
+```
+
+Test it locally with `npm run dev` in one terminal and `npm run e2e` in another.
+
 ## Automation
 
 `focus://start`, `focus://pause`, `focus://toggle`, `focus://stop`, `focus://skip`, `focus://extend`, `focus://end-day`,
-`focus://open?tab=stats`, `focus://close`, `focus://settings`. Use them from Raycast, Shortcuts, or
+`focus://open?tab=stats`, `focus://close`, `focus://settings` (add `?pane=friends` for a specific page). Use them from Raycast, Shortcuts, or
 `open -g "focus://start"` in a terminal.
 
 - `focus://add?title=Reply%20to%20Sam` adds a task to the backlog. The timer does not change.
 - `focus://start?task=Write%20spec` picks that open task (or creates it), then starts the round.
+- `focus://pill?action=toggle` hides or shows the floating pill. Also `hide`, `show`, and `reset` (back to top center).
+
+In floating-pill mode you can drag the pill anywhere. Focus saves the spot. If the pill is in the lower half of
+the screen, the panel opens above it. Press ⌃⌥H (change it in Settings › General) to hide or show the pill.
 
 Other commands:
 
@@ -81,3 +121,7 @@ before each install and keeps the newest 10 copies. To restore one, quit Focus a
 - `make-app.sh` uses bash 3.2 (the macOS default); variables followed by non-ASCII characters in
   strings must be written as `${VAR}`.
 - More detail: `STATUS.md` (status, usage) and `BRIEF.md` (original spec).
+
+## License
+
+MIT. See `LICENSE`.

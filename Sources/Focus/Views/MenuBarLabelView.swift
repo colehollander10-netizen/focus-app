@@ -30,7 +30,9 @@ struct MenuBarLabelView: View {
             MenuBarRing(
                 progress: inSession ? model.progress : 0,
                 color: stage >= .callout ? .white : ringColor(stage),
-                track: inSession ? Color.white.opacity(0.28) : Color.primary.opacity(0.45),
+                // Idle: one crisp monochrome mark (full ring + center dot), like a system extra.
+                track: inSession ? Color.white.opacity(0.28) : Color.primary,
+                lineWidth: inSession ? 1.8 : 1.5,
                 symbol: symbol,
                 symbolColor: inSession ? .white : .primary)
             if inSession {
@@ -46,6 +48,9 @@ struct MenuBarLabelView: View {
                         inFocus: engine.phase == .focus && !engine.isIdle)
                         .padding(.trailing, 1)
                 }
+            }
+            if stage < .callout {
+                MenuBarFriends()
             }
         }
         .padding(.leading, inSession ? 3 : 2)
@@ -71,12 +76,13 @@ struct MenuBarLabelView: View {
         }
     }
 
-    private var symbol: String {
+    /// nil draws the center dot: the app's mark when idle and during focus.
+    private var symbol: String? {
         let engine = model.engine
         if model.nudgeStage >= .drifting { return "exclamationmark" }
         if engine.isPaused { return "pause.fill" }
         switch engine.phase {
-        case .focus: return "bolt.fill"
+        case .focus: return nil
         case .shortBreak: return "cup.and.saucer.fill"
         case .longBreak: return "leaf.fill"
         }
@@ -93,19 +99,27 @@ struct MenuBarRing: View {
     var progress: Double
     var color: Color
     var track: Color
-    var symbol: String
+    var lineWidth: CGFloat = 1.8
+    var symbol: String?
     var symbolColor: Color
 
     var body: some View {
         ZStack {
-            Circle().stroke(track, lineWidth: 1.8)
-            Circle()
-                .trim(from: 0, to: max(0.001, min(progress, 1)))
-                .stroke(color, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            Image(systemName: symbol)
-                .font(.system(size: 7, weight: .black))
-                .foregroundStyle(symbolColor)
+            Circle().inset(by: lineWidth / 2).stroke(track, lineWidth: lineWidth)
+            if progress > 0 {
+                Circle()
+                    .inset(by: lineWidth / 2)
+                    .trim(from: 0, to: min(progress, 1))
+                    .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 7, weight: .black))
+                    .foregroundStyle(symbolColor)
+            } else {
+                Circle().fill(symbolColor).frame(width: 4.5, height: 4.5)
+            }
         }
         .frame(width: 15, height: 15)
     }

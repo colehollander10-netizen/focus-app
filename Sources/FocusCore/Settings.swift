@@ -13,7 +13,7 @@ public enum DisplayMode: String, Codable, Sendable, CaseIterable, Identifiable {
 }
 
 public enum HotKeyPreset: String, Codable, Sendable, CaseIterable, Identifiable {
-    case optionSpace, controlOptionSpace, commandShiftF, controlOptionF, none
+    case optionSpace, controlOptionSpace, commandShiftF, controlOptionF, controlOptionH, controlOptionP, none
     public var id: String { rawValue }
     public var title: String {
         switch self {
@@ -21,9 +21,18 @@ public enum HotKeyPreset: String, Codable, Sendable, CaseIterable, Identifiable 
         case .controlOptionSpace: return "⌃⌥ Space"
         case .commandShiftF: return "⇧⌘ F"
         case .controlOptionF: return "⌃⌥ F"
+        case .controlOptionH: return "⌃⌥ H"
+        case .controlOptionP: return "⌃⌥ P"
         case .none: return "None"
         }
     }
+}
+
+/// Where the floating pill sits: its center in global screen coordinates (AppKit, bottom-left origin).
+public struct PillPoint: Codable, Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+    public init(x: Double, y: Double) { self.x = x; self.y = y }
 }
 
 public enum SoundChoice: String, Codable, Sendable, CaseIterable, Identifiable {
@@ -40,6 +49,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var notificationsEnabled = true
     public var hotKey: HotKeyPreset = .optionSpace
     public var displayMode: DisplayMode = .menuBar
+    /// Global shortcut that hides or shows the floating pill.
+    public var pillHotKey: HotKeyPreset = .controlOptionH
+    public var pillHidden = false
+    /// nil: the default spot, top center under the menu bar.
+    public var pillCenter: PillPoint?
     public var trackApps = true
     public var trackBrowserDomains = true
     /// Seconds on a distracting app or site before Focus calls it out.
@@ -52,12 +66,14 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var rules: [CategoryRule] = CategoryRule.defaults
     /// Which built-in rule list `rules` already includes (0 for settings saved before versioning).
     public var defaultRulesVersion = CategoryRule.defaultsVersion
+    public var friends = FriendsSettings()
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
         case timer, soundsEnabled, focusEndSound, breakEndSound, notificationsEnabled, hotKey, displayMode
-        case trackApps, trackBrowserDomains, distractionThreshold, nudgeOnDistraction, strictMode, idleThreshold, rules, defaultRulesVersion
+        case pillHotKey, pillHidden, pillCenter
+        case trackApps, trackBrowserDomains, distractionThreshold, nudgeOnDistraction, strictMode, idleThreshold, rules, defaultRulesVersion, friends
     }
 
     public init(from decoder: Decoder) throws {
@@ -70,6 +86,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         notificationsEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .notificationsEnabled)) ?? d.notificationsEnabled
         hotKey = (try? c.decodeIfPresent(HotKeyPreset.self, forKey: .hotKey)) ?? d.hotKey
         displayMode = (try? c.decodeIfPresent(DisplayMode.self, forKey: .displayMode)) ?? d.displayMode
+        pillHotKey = (try? c.decodeIfPresent(HotKeyPreset.self, forKey: .pillHotKey)) ?? d.pillHotKey
+        pillHidden = (try? c.decodeIfPresent(Bool.self, forKey: .pillHidden)) ?? d.pillHidden
+        pillCenter = try? c.decodeIfPresent(PillPoint.self, forKey: .pillCenter)
         trackApps = (try? c.decodeIfPresent(Bool.self, forKey: .trackApps)) ?? d.trackApps
         trackBrowserDomains = (try? c.decodeIfPresent(Bool.self, forKey: .trackBrowserDomains)) ?? d.trackBrowserDomains
         distractionThreshold = (try? c.decodeIfPresent(TimeInterval.self, forKey: .distractionThreshold)) ?? d.distractionThreshold
@@ -78,6 +97,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         idleThreshold = (try? c.decodeIfPresent(TimeInterval.self, forKey: .idleThreshold)) ?? d.idleThreshold
         rules = (try? c.decodeIfPresent([CategoryRule].self, forKey: .rules)) ?? d.rules
         defaultRulesVersion = (try? c.decodeIfPresent(Int.self, forKey: .defaultRulesVersion)) ?? 0
+        friends = (try? c.decodeIfPresent(FriendsSettings.self, forKey: .friends)) ?? d.friends
     }
 
     public var categorizer: Categorizer { Categorizer(rules: rules) }

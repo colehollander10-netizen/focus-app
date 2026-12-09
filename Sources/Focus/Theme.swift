@@ -27,14 +27,27 @@ enum Theme {
     static let fill = Color.white.opacity(0.07)
     static let fillHover = Color.white.opacity(0.13)
 
-    static let panelWidth: CGFloat = 480
-    static let panelCorner: CGFloat = 28
+    // Panel metrics. Compact like a system menu-bar popover: one padding, one row height, one control radius.
+    static let panelWidth: CGFloat = 340
+    static let panelCorner: CGFloat = 20
+    static let panelPadding: CGFloat = 14
+    /// Fixed height of the tab content, so switching tabs never resizes the panel.
+    static let tabContentHeight: CGFloat = 236
+    static let rowHeight: CGFloat = 28
+    static let rowIcon: CGFloat = 16
+    static let controlRadius: CGFloat = 8
     static let pillHeight: CGFloat = 40
     /// Transparent margin around the content so SwiftUI shadows aren't clipped by the window.
     static let shadowInset: CGFloat = 26
 
-    static let spring = Animation.spring(response: 0.38, dampingFraction: 0.84)
-    static let quickSpring = Animation.spring(response: 0.26, dampingFraction: 0.86)
+    /// Springs fall back to a short fade-length ease when Reduce Motion is on.
+    static var spring: Animation {
+        reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.38, dampingFraction: 0.84)
+    }
+    static var quickSpring: Animation {
+        reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.26, dampingFraction: 0.86)
+    }
+    private static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     static func accent(for phase: Phase) -> Color {
         switch phase {
@@ -56,5 +69,17 @@ enum Theme {
     static func text(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight)
     }
+
+    // Type scale for the panel. Hierarchy comes from opacity, not from bigger or bolder text.
+    /// Section and card titles.
+    static let title = text(13, .semibold)
+    /// List rows and fields.
+    static let body = text(12.5)
+    static let bodyMedium = text(12.5, .medium)
+    /// Times, counts, secondary labels.
+    static let caption = text(11).monospacedDigit()
+    static let captionMedium = text(11, .medium).monospacedDigit()
+    /// Section headers inside a tab.
+    static let sectionHeader = text(11, .semibold)
 }
 #endif

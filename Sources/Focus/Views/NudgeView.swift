@@ -24,7 +24,7 @@ struct NudgeRootView: View {
         .padding(.horizontal, Theme.shadowInset)
         .padding(.top, 6)
         .padding(.bottom, Theme.shadowInset + 8)
-        .frame(width: 400 + Theme.shadowInset * 2, alignment: .top)
+        .frame(width: Theme.panelWidth + Theme.shadowInset * 2, alignment: .top)
         .fixedSize(horizontal: false, vertical: true)
         .background(
             GeometryReader { geo in
@@ -49,22 +49,22 @@ struct DayWrapView: View {
     private static let indigo = Color(red: 0.55, green: 0.52, blue: 1.0)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 ZStack {
                     Circle().fill(Self.indigo.opacity(0.2))
                     Image(systemName: "moon.stars.fill")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .symbolRenderingMode(.hierarchical)
                         .foregroundStyle(Self.indigo)
                 }
-                .frame(width: 38, height: 38)
+                .frame(width: 28, height: 28)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(wrap.focusSeconds > 0 ? "That's a wrap." : "Nothing logged today.")
-                        .font(.system(size: 16, weight: .bold))
+                        .font(Theme.title)
                         .foregroundStyle(Theme.primaryText)
                     Text(subtitle)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(Theme.text(11.5))
                         .foregroundStyle(Theme.secondaryText)
                 }
                 Spacer(minLength: 0)
@@ -80,9 +80,10 @@ struct DayWrapView: View {
             }
 
             HStack(spacing: 8) {
-                CapsuleButton(title: "Done for today", prominent: true, height: 32) { model.dismissDayWrap() }
+                CapsuleButton(title: "Done for today", prominent: true, height: 28) { model.dismissDayWrap() }
                 if wrap.focusSeconds > 0 {
-                    CapsuleButton(title: "See stats", height: 32) {
+                    CopySummaryButton()
+                    CapsuleButton(title: "See stats", height: 28) {
                         model.dismissDayWrap()
                         model.selectedTab = .stats
                         model.setExpanded(true)
@@ -91,9 +92,9 @@ struct DayWrapView: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(16)
-        .frame(width: 400)
-        .glassSurface(cornerRadius: 22, tint: Self.indigo.opacity(0.12), border: Self.indigo.opacity(0.35))
+        .padding(Theme.panelPadding)
+        .frame(width: Theme.panelWidth)
+        .glassSurface(cornerRadius: 18, tint: Self.indigo.opacity(0.12), border: Self.indigo.opacity(0.35))
     }
 
     private var subtitle: String {
@@ -105,7 +106,7 @@ struct DayWrapView: View {
     private func stat(_ value: String, _ label: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value)
-                .font(.system(size: 17, weight: .bold).monospacedDigit())
+                .font(Theme.text(15, .medium).monospacedDigit())
                 .foregroundStyle(Theme.primaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -117,7 +118,7 @@ struct DayWrapView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
+        .background(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).fill(Color.white.opacity(0.06)))
     }
 }
 
@@ -133,15 +134,15 @@ struct NudgeView: View {
             variant: model.nudgeVariant)
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 12) {
-                UsageIcon(key: activity.key, name: activity.name, size: 38)
+                UsageIcon(key: activity.key, name: activity.name, size: 28)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(angry ? copy.angryHeadline : copy.headline)
-                        .font(.system(size: 16, weight: .bold))
+                        .font(Theme.title)
                         .foregroundStyle(Theme.primaryText)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(angry ? copy.angryDetail : copy.detail)
-                        .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+                        .font(Theme.caption)
                         .foregroundStyle(Theme.secondaryText)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -150,11 +151,11 @@ struct NudgeView: View {
             }
 
             HStack(spacing: 8) {
-                CapsuleButton(title: model.backToWorkTitle, systemName: "arrow.uturn.backward", prominent: true, height: 32) {
+                CapsuleButton(title: model.backToWorkTitle, systemName: "arrow.uturn.backward", prominent: true, height: 28) {
                     model.backToWork()
                 }
                 if activity.key.domain != nil, model.backToWorkClosesTab == false {
-                    CapsuleButton(title: "Close tab", systemName: "xmark", height: 32) {
+                    CapsuleButton(title: "Close tab", systemName: "xmark", height: 28) {
                         model.closeDistraction()
                     }
                 }
@@ -166,10 +167,10 @@ struct NudgeView: View {
                     .help("Stop nagging about \(activity.name) for 5 minutes. The time still counts as distracted.")
             }
         }
-        .padding(16)
-        .frame(width: 400)
+        .padding(Theme.panelPadding)
+        .frame(width: Theme.panelWidth)
         .glassSurface(
-            cornerRadius: 22,
+            cornerRadius: 18,
             tint: angry ? Theme.glassAngry : Theme.glassWarn,
             border: (angry ? Theme.angry : Theme.warning).opacity(angry ? 0.8 : 0.45))
         .modifier(ShakeEffect(shakes: CGFloat(model.angerPulse)))
@@ -190,16 +191,16 @@ struct RecapView: View {
                 ZStack {
                     Circle().fill(Theme.focusGreen.opacity(0.18))
                     Image(systemName: recap.setComplete ? "trophy.fill" : "checkmark")
-                        .font(.system(size: 16, weight: .bold))
+                        .font(Theme.title)
                         .foregroundStyle(Theme.focusGreen)
                 }
-                .frame(width: 38, height: 38)
+                .frame(width: 28, height: 28)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(recap.setComplete ? "Set complete. That's \(model.rounds) rounds." : "Round \(recap.round) done.")
-                        .font(.system(size: 16, weight: .bold))
+                        .font(Theme.title)
                         .foregroundStyle(Theme.primaryText)
                     Text(detail)
-                        .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+                        .font(Theme.caption)
                         .foregroundStyle(Theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -218,24 +219,24 @@ struct RecapView: View {
             }
             HStack(spacing: 8) {
                 if engine.phase.isBreak && engine.isIdle {
-                    CapsuleButton(title: "Start \(engine.phase.title.lowercased())", systemName: "cup.and.saucer.fill", prominent: true, height: 32) {
+                    CapsuleButton(title: "Start \(engine.phase.title.lowercased())", systemName: "cup.and.saucer.fill", prominent: true, height: 28) {
                         model.startOrResume(); model.dismissRecap()
                     }
-                    CapsuleButton(title: "Skip break", height: 32) {
+                    CapsuleButton(title: "Skip break", height: 28) {
                         model.skip(); model.startOrResume(); model.dismissRecap()
                     }
                 } else if engine.phase.isBreak {
-                    CapsuleButton(title: "Nice", prominent: true, height: 32) { model.dismissRecap() }
-                    CapsuleButton(title: "Skip break", height: 32) { model.skip(); model.dismissRecap() }
+                    CapsuleButton(title: "Nice", prominent: true, height: 28) { model.dismissRecap() }
+                    CapsuleButton(title: "Skip break", height: 28) { model.skip(); model.dismissRecap() }
                 } else {
-                    CapsuleButton(title: "Nice", prominent: true, height: 32) { model.dismissRecap() }
+                    CapsuleButton(title: "Nice", prominent: true, height: 28) { model.dismissRecap() }
                 }
                 Spacer(minLength: 0)
             }
         }
-        .padding(16)
-        .frame(width: 400)
-        .glassSurface(cornerRadius: 22, tint: Theme.glassGood, border: Theme.focusGreen.opacity(0.35))
+        .padding(Theme.panelPadding)
+        .frame(width: Theme.panelWidth)
+        .glassSurface(cornerRadius: 18, tint: Theme.glassGood, border: Theme.focusGreen.opacity(0.35))
     }
 
     /// "Finish ‘X’?" Done marks it complete (the next open task becomes current); Keep going keeps it for the next round.
@@ -259,7 +260,7 @@ struct RecapView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
+        .background(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).fill(Color.white.opacity(0.06)))
     }
 
     private var detail: String {

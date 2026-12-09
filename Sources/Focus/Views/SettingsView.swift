@@ -11,7 +11,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     static let shared = SettingsWindowController()
     private var window: NSWindow?
 
-    func show() {
+    func show(pane: SettingsPage? = nil) {
+        if let pane { SettingsNavigation.shared.page = pane }
         if window == nil {
             let hosting = NSHostingController(rootView: SettingsView().environmentObject(AppModel.shared))
             hosting.sizingOptions = []
@@ -43,8 +44,15 @@ enum SettingsMetrics {
     static let sidebarWidth: CGFloat = 190
 }
 
+/// Which settings page is showing; shared so links (focus://join) can open a specific page.
+@MainActor
+final class SettingsNavigation: ObservableObject {
+    static let shared = SettingsNavigation()
+    @Published var page: SettingsPage = .general
+}
+
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, tracking, apps, data
+    case general, tracking, apps, friends, data
     var id: String { rawValue }
 
     var title: String {
@@ -52,6 +60,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .general: return "General"
         case .tracking: return "Tracking"
         case .apps: return "Apps & Sites"
+        case .friends: return "Friends"
         case .data: return "Data"
         }
     }
@@ -61,15 +70,15 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .general: return "slider.horizontal.3"
         case .tracking: return "eye"
         case .apps: return "square.grid.2x2"
+        case .friends: return "person.2"
         case .data: return "externaldrive"
         }
     }
 }
 
 struct SettingsView: View {
-    // CLT workaround for @State (see CLTStateCompat.swift)
-    private var _page = SwiftUICore.State(wrappedValue: SettingsPage.general)
-    private var page: SettingsPage { get { _page.wrappedValue } nonmutating set { _page.wrappedValue = newValue } }
+    @ObservedObject private var navigation = SettingsNavigation.shared
+    private var page: SettingsPage { get { navigation.page } nonmutating set { navigation.page = newValue } }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -86,6 +95,7 @@ struct SettingsView: View {
                         case .general: GeneralSettings()
                         case .tracking: TrackingSettings()
                         case .apps: CategorySettings()
+                        case .friends: FriendsSettingsPage()
                         case .data: DataSettings()
                         }
                     }
@@ -445,11 +455,24 @@ struct GeneralSettings: View {
                 SettingsRow(title: "Show Focus in") {
                     CapsuleSegmented(options: DisplayMode.allCases, selection: $model.settings.displayMode) { $0.title }
                 }
-                SettingsRow(title: "Open Focus", detail: "Shortcut from anywhere.", divider: HotKeyCenter.shared.registrationFailed) {
+                SettingsRow(title: "Open Focus", detail: "Shortcut from anywhere.",
+                            divider: HotKeyCenter.shared.registrationFailed(.panel) || model.settings.displayMode == .floatingPill) {
                     CapsuleMenu(options: HotKeyPreset.allCases, selection: $model.settings.hotKey) { $0.title }
                 }
-                if HotKeyCenter.shared.registrationFailed {
+                if HotKeyCenter.shared.registrationFailed(.panel) {
                     WarningNote(text: "Another app already uses that shortcut. Pick a different one.")
+                }
+                if model.settings.displayMode == .floatingPill {
+                    SettingsRow(title: "Hide or show the pill",
+                                detail: "Drag the pill to move it. Right-click it to reset its spot.",
+                                divider: HotKeyCenter.shared.registrationFailed(.pill)) {
+                        CapsuleMenu(options: HotKeyPreset.allCases, selection: $model.settings.pillHotKey) { $0.title }
+                    }
+                    if HotKeyCenter.shared.registrationFailed(.pill) {
+                        WarningNote(text: model.settings.pillHotKey == model.settings.hotKey
+                                    ? "That's already the Open Focus shortcut. Pick a different one."
+                                    : "Another app already uses that shortcut. Pick a different one.")
+                    }
                 }
             }
 

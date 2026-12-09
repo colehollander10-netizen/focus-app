@@ -3,6 +3,7 @@ import AppKit
 import Combine
 import FocusCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum PanelTab: String, CaseIterable, Identifiable {
     case session, tasks, friends, stats, history
@@ -152,6 +153,9 @@ final class AppModel: NSObject, ObservableObject {
         super.init()
         // Views observe the model; pass friend updates through.
         friendsForwarder = friends.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        friends.onCheer = { [weak self] cheer in
+            self?.notify(title: "\(cheer.name) cheered you on \(cheer.emoji)", body: "Keep going.")
+        }
         monitor.threshold = settings.distractionThreshold
         tracker.browserTrackingEnabled = settings.trackBrowserDomains
         restoreSnapshot()
@@ -372,6 +376,7 @@ final class AppModel: NSObject, ObservableObject {
         recap.taskID = nil
         recap.taskTitle = nil
         withAnimation(Theme.spring) { self.recap = recap }
+        scheduleRecapDismiss(after: 4)
     }
 
     /// Recap answer: keep the same task for the next round.
@@ -381,6 +386,7 @@ final class AppModel: NSObject, ObservableObject {
         recap.taskID = nil
         recap.taskTitle = nil
         withAnimation(Theme.spring) { self.recap = recap }
+        scheduleRecapDismiss(after: 4)
     }
 
     /// Mark a focused task done mid-round. When it was the only one, the next open task becomes current.
@@ -400,13 +406,23 @@ final class AppModel: NSObject, ObservableObject {
 
     private func showRecap(_ recap: RoundRecap) {
         withAnimation(Theme.spring) { self.recap = recap }
+        // Stay longer when it's asking whether the task is done.
+        scheduleRecapDismiss(after: recap.taskID == nil ? 14 : 40)
+    }
+
+    private func scheduleRecapDismiss(after seconds: Double) {
         recapDismissTask?.cancel()
         recapDismissTask = Task { @MainActor [weak self] in
-            // Stay longer when it's asking whether the task is done.
-            try? await Task.sleep(nanoseconds: recap.taskID == nil ? 14_000_000_000 : 40_000_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard !Task.isCancelled else { return }
             self?.dismissRecap()
         }
+    }
+
+    /// Skip from the break overlay: only ever ends a break, never a focus round that just started.
+    func skipBreak() {
+        guard engine.phase != .focus else { return }
+        skip()
     }
 
     func skip() {
@@ -512,6 +528,40 @@ final class AppModel: NSObject, ObservableObject {
         history.removeAll()
         persistHistory()
     }
+
+    /// Save every focus round as a CSV file the user picks.
+    func exportTimesheet() {
+        let csv = Timesheet.csv(history, categorizer: categorizer)
+        let panel = NSSavePanel()
+        panel.title = "Export Timesheet"
+        panel.nameFieldStringValue = "Focus timesheet \(Self.fileDateFormatter.string(from: Date())).csv"
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.canCreateDirectories = true
+        NSApp.activate(ignoringOtherApps: true)
+        let done: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try Data(csv.utf8).write(to: url, options: .atomic)
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "Couldn't save the timesheet"
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
+            }
+        }
+        if let window = NSApp.keyWindow, window.isVisible, window.styleMask.contains(.titled) {
+            panel.beginSheetModal(for: window, completionHandler: done)
+        } else {
+            panel.begin(completionHandler: done)
+        }
+    }
+
+    private static let fileDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
 
     func deleteRecord(_ id: UUID) {
         history.removeAll { $0.id == id }

@@ -26,6 +26,8 @@ struct PillView: View {
                 inFocus: engine.phase == .focus && !engine.isIdle,
                 accent: model.accent)
 
+            PillFriends()
+
             HStack(spacing: 2) {
                 CircleIconButton(
                     systemName: engine.isRunning ? "pause.fill" : "play.fill",

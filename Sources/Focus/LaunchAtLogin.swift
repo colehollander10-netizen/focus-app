@@ -8,6 +8,14 @@ enum LaunchAtLogin {
         SMAppService.mainApp.status == .enabled
     }
 
+    /// True when make-app.sh installed its launch agent: Focus already opens at login through it.
+    static var managedByInstaller: Bool {
+        guard let id = Bundle.main.bundleIdentifier else { return false }
+        let agent = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents/\(id).plist")
+        return FileManager.default.fileExists(atPath: agent.path)
+    }
+
     static var requiresApproval: Bool {
         SMAppService.mainApp.status == .requiresApproval
     }

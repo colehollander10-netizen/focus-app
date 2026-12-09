@@ -439,6 +439,10 @@ struct GeneralSettings: View {
                     ValueStepper(value: $model.settings.timer.roundsPerSet, range: 1...12) { "\($0)" }
                 }
                 ToggleRow(title: "Start breaks automatically", isOn: $model.settings.timer.autoStartBreaks)
+                ToggleRow(
+                    title: "Full-screen breaks",
+                    detail: "Cover the screen with the break countdown. Press Esc to hide it.",
+                    isOn: $model.settings.fullscreenBreaks)
                 ToggleRow(title: "Start the next round automatically", isOn: $model.settings.timer.autoStartFocus, divider: false)
             }
 
@@ -477,19 +481,25 @@ struct GeneralSettings: View {
             }
 
             SettingsSection(title: "Startup") {
-                ToggleRow(title: "Open at login", isOn: _launchAtLogin.binding, divider: launchError != nil)
-                    .onChange(of: launchAtLogin) { _, enabled in
-                        guard enabled != LaunchAtLogin.isEnabled else { return }
-                        do {
-                            try LaunchAtLogin.setEnabled(enabled)
-                            launchError = LaunchAtLogin.requiresApproval
-                                ? "Approve Focus in System Settings › General › Login Items." : nil
-                        } catch {
-                            launchError = "Couldn't change the login item: \(error.localizedDescription)"
-                            launchAtLogin = LaunchAtLogin.isEnabled
-                        }
+                if LaunchAtLogin.managedByInstaller {
+                    SettingsRow(title: "Open at login", detail: "On. The installer set Focus to open at login and restart if it quits unexpectedly.", divider: false) {
+                        Text("On").font(Theme.captionMedium).foregroundStyle(Theme.secondaryText)
                     }
-                if let launchError { WarningNote(text: launchError) }
+                } else {
+                    ToggleRow(title: "Open at login", isOn: _launchAtLogin.binding, divider: launchError != nil)
+                        .onChange(of: launchAtLogin) { _, enabled in
+                            guard enabled != LaunchAtLogin.isEnabled else { return }
+                            do {
+                                try LaunchAtLogin.setEnabled(enabled)
+                                launchError = LaunchAtLogin.requiresApproval
+                                    ? "Approve Focus in System Settings › General › Login Items." : nil
+                            } catch {
+                                launchError = "Couldn't change the login item: \(error.localizedDescription)"
+                                launchAtLogin = LaunchAtLogin.isEnabled
+                            }
+                        }
+                    if let launchError { WarningNote(text: launchError) }
+                }
             }
         }
     }
@@ -793,6 +803,13 @@ struct DataSettings: View {
                     CapsuleButton(title: "Show in Finder", height: 28) {
                         NSWorkspace.shared.activateFileViewerSelecting([model.store.directory])
                     }
+                }
+            }
+
+            SettingsSection(title: "Export") {
+                SettingsRow(title: "Timesheet", detail: "Save every round as a CSV file for Numbers, Excel or Sheets.", divider: false) {
+                    CapsuleButton(title: "Export…", height: 28) { model.exportTimesheet() }
+                        .disabled(model.history.isEmpty)
                 }
             }
 

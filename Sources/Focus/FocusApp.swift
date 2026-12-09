@@ -49,6 +49,7 @@ enum FocusMain {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarController?
+    private var breakOverlay: BreakOverlayController?
     private var hotKeyObservers: [AnyCancellable] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -58,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let model = AppModel.shared
         model.bootstrap()
         menuBar = MenuBarController(model: model)
+        breakOverlay = BreakOverlayController(model: model)
 
         let keys = HotKeyCenter.shared
         keys.onPress(.panel) { [weak self] in self?.menuBar?.togglePanelFromHotKey() }

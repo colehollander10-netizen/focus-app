@@ -66,6 +66,30 @@ r = await post({ ...a, photo: "" }, status());
 assert.equal((await r.json()).members.find((m) => m.name === "Cole").photoVersion, null);
 assert.equal((await fetch(`${base}/v1/rooms/${code}`)).status, 404, "there is no read endpoint");
 
+// Cheers: only members can send them, only from the fixed emoji set, only to a live member, once per
+// 30 s per pair. The recipient gets each cheer once, in their next presence reply; nobody else sees it.
+const cheer = (who, to, emoji, room = code) => fetch(`${base}/v1/rooms/${room}/cheer`, {
+  method: "POST", headers: { "content-type": "application/json" },
+  body: JSON.stringify({ memberId: who.memberId, token: who.token, to: to.memberId, emoji }),
+});
+assert.equal((await cheer(b, a, "🔥")).status, 204);
+assert.equal((await cheer(b, a, "👏")).status, 429, "one cheer per 30 s per pair");
+assert.equal((await cheer(a, b, "hello")).status, 400, "free text is refused");
+assert.equal((await cheer(a, a, "🎉")).status, 400, "no cheering yourself");
+assert.equal((await cheer({ ...a, token: randomBytes(24).toString("hex") }, b, "🎉")).status, 403);
+assert.equal((await cheer(member("Outsider"), a, "🎉")).status, 403);
+assert.equal((await cheer(a, member("Ghost"), "🎉")).status, 404);
+r = await post(b, status());
+assert.deepEqual((await r.json()).cheers, [], "cheers go only to their recipient");
+r = await post(a, status());
+const got = (await r.json()).cheers;
+assert.equal(got.length, 1);
+assert.equal(got[0].from, b.memberId);
+assert.equal(got[0].emoji, "🔥");
+r = await post(a, status());
+assert.deepEqual((await r.json()).cheers, [], "each cheer is delivered once");
+assert.equal((await cheer(b, a, "👏")).status, 429, "delivery doesn't reset the 30 s limit");
+
 // A room holds 16 members.
 const full = newCode();
 for (let i = 0; i < 16; i++) assert.equal((await post(member(`M${i}`), status(), full)).status, 200);
@@ -74,8 +98,15 @@ assert.equal((await post(member("Seventeen"), status(), full)).status, 409);
 // Leaving removes the member, and only with the member's own token.
 r = await fetch(`${base}/v1/rooms/${code}/members/${b.memberId}`, { method: "DELETE", headers: { authorization: `Bearer ${a.token}` } });
 assert.equal(r.status, 403);
+assert.equal((await cheer(a, b, "🎉")).status, 204);
+const c = member("Casey");
+assert.equal((await post(c, status())).status, 200);
+assert.equal((await cheer(b, c, "💪")).status, 204);
 r = await fetch(`${base}/v1/rooms/${code}/members/${b.memberId}`, { method: "DELETE", headers: { authorization: `Bearer ${b.token}` } });
 assert.equal(r.status, 204);
+r = await post(c, status());
+assert.deepEqual((await r.json()).cheers, [], "leaving takes back cheers the member sent");
+await fetch(`${base}/v1/rooms/${code}/members/${c.memberId}`, { method: "DELETE", headers: { authorization: `Bearer ${c.token}` } });
 r = await post(a, status());
 assert.deepEqual((await r.json()).members.map((m) => m.name), ["Cole"]);
 

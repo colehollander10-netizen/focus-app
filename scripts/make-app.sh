@@ -18,6 +18,15 @@ if [[ "$(uname)" != "Darwin" ]]; then
   exit 1
 fi
 
+# Liquid Glass needs the macOS 26 SDK, which ships with Swift 6.2 (Command Line Tools 26) or newer.
+SWIFT_VERSION="$( (swift --version 2>/dev/null || true) | sed -nE 's/.*Swift version ([0-9]+)\.([0-9]+).*/\1 \2/p' | head -1)"
+read -r SWIFT_MAJOR SWIFT_MINOR <<< "${SWIFT_VERSION:-0 0}"
+if (( SWIFT_MAJOR < 6 || (SWIFT_MAJOR == 6 && SWIFT_MINOR < 2) )); then
+  echo "Focus needs the Command Line Tools for Xcode 26 or newer (Swift 6.2+). Found: Swift ${SWIFT_MAJOR}.${SWIFT_MINOR}." >&2
+  echo "Update them in System Settings › General › Software Update, or run: xcode-select --install" >&2
+  exit 1
+fi
+
 echo "▸ Building ($APP_NAME, release)…"
 swift build -c release --product "$APP_NAME"
 BIN_DIR="$(swift build -c release --show-bin-path)"
@@ -103,6 +112,12 @@ fi
 rm -rf "$INSTALL_DIR/$APP_NAME.app"
 cp -R "$APP" "$INSTALL_DIR/"
 echo "✓ Installed $INSTALL_DIR/$APP_NAME.app"
+# Register the installed app with Launch Services so focus:// links (like a friend's invite) open it,
+# and drop the build copy so it can't claim those links instead.
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+"$LSREGISTER" -u "$APP" >/dev/null 2>&1 || true
+rm -rf "$APP"
+"$LSREGISTER" -f "$INSTALL_DIR/$APP_NAME.app" >/dev/null 2>&1 || true
 
 # Run Focus as a launchd agent so it belongs to your login session, not to whichever
 # terminal or tool started it. Starts at login; restarts if it is killed or crashes;

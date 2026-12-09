@@ -21,6 +21,19 @@ final class FriendsClient: ObservableObject {
     @Published private(set) var myPhoto: NSImage?
     /// Friends' photos by "memberID#version".
     @Published private var photos: [String: NSImage] = [:]
+    /// The latest cheer from a friend, shown on the pill for a few seconds.
+    @Published private(set) var incomingCheer: ReceivedCheer?
+    /// When this Mac last cheered each friend (member id), for the relay's 30 s limit.
+    @Published private(set) var cheeredAt: [String: Date] = [:]
+    /// Called for each cheer that arrives (Focus posts a notification).
+    var onCheer: ((ReceivedCheer) -> Void)?
+
+    struct ReceivedCheer: Equatable, Identifiable {
+        let id = UUID()
+        var name: String
+        var emoji: String
+        var memberID: String
+    }
 
     static let interval: TimeInterval = 20
     private static let identityFile = "friends-identity.json"
@@ -218,12 +231,13 @@ final class FriendsClient: ObservableObject {
             let midpoint = sentAt.addingTimeInterval(received.timeIntervalSince(sentAt) / 2)
             serverClockOffset = room.serverDate.timeIntervalSince(midpoint)
             friends = room.members.filter { $0.id != me }
+            receive(room.cheers ?? [])
             relayPhotoVersion = .some(room.members.first { $0.id == me }?.photoVersion)
             // The relay has an older photo (or one we removed): upload on the next tick.
             if relayPhotoVersion != .some(myPhotoVersion) { nextSyncAt = .distantPast }
             connection = .connected
         case .failure(let error):
-            failures += 1
+                failures += 1
             nextSyncAt = Date().addingTimeInterval(failures >= 3 ? 60 : Self.interval)
             if let relay = error as? RelayError {
                 connection = .failed(relay.message.prefix(1).uppercased() + relay.message.dropFirst())
@@ -231,6 +245,46 @@ final class FriendsClient: ObservableObject {
                 connection = .failed("You're offline")
             } else {
                 connection = .failed("Can't reach the server")
+            }
+        }
+    }
+
+    /// True while the relay would refuse another cheer to this friend.
+    func canCheer(_ member: FriendMember, now: Date = Date()) -> Bool {
+        guard let last = cheeredAt[member.id] else { return true }
+        return now.timeIntervalSince(last) >= FriendCheer.gap
+    }
+
+    /// Sends a cheer (one emoji from `FriendCheer.emoji`). It reaches the friend with their next update.
+    func cheer(_ member: FriendMember, emoji: String) {
+        guard FriendCheer.emoji.contains(emoji), canCheer(member),
+              let settings = lastSettings, settings.isReady, let server = settings.server,
+              let room = settings.roomKey, let identity, identity.room == room else { return }
+        struct Body: Encodable { var memberId, token, to, emoji: String }
+        var request = URLRequest(url: server.appendingPathComponent("v1/rooms/\(settings.code)/cheer"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONEncoder().encode(Body(
+            memberId: identity.memberID.uuidString.lowercased(), token: identity.token, to: member.id, emoji: emoji))
+        // Start the cooldown now so a double click can't send twice; give it back if the relay didn't take it.
+        cheeredAt[member.id] = Date()
+        let id = member.id
+        Task { [session] in
+            let status = ((try? await session.data(for: request, delegate: NoRedirects.shared))?.1 as? HTTPURLResponse)?.statusCode
+            if status != 204 && status != 429 { self.cheeredAt[id] = nil }
+        }
+    }
+
+    private func receive(_ cheers: [FriendCheer]) {
+        let names = Dictionary(friends.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        for cheer in cheers.sorted(by: { $0.at < $1.at }) {
+            guard FriendCheer.emoji.contains(cheer.emoji), let name = names[cheer.from] else { continue }
+            let received = ReceivedCheer(name: name, emoji: cheer.emoji, memberID: cheer.from)
+            incomingCheer = received
+            onCheer?(received)
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                if self?.incomingCheer?.id == received.id { self?.incomingCheer = nil }
             }
         }
     }
@@ -301,3 +355,4 @@ enum ProfilePhoto {
     }
 }
 #endif
+

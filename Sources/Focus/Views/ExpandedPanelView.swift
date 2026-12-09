@@ -55,14 +55,20 @@ struct ExpandedPanelView: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            Circle()
-                .fill(model.engine.isFresh ? Theme.tertiaryText : model.accent)
-                .frame(width: 6, height: 6)
-            Text(model.headerTitle)
-                .font(Theme.captionMedium)
-                .foregroundStyle(Theme.secondaryText)
-                .contentTransition(.interpolate)
-                .animation(Theme.quickSpring, value: model.headerTitle)
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(model.engine.isFresh ? Theme.tertiaryText : model.accent)
+                    .frame(width: 6, height: 6)
+                Text(model.headerTitle)
+                    .font(Theme.captionMedium)
+                    .foregroundStyle(Theme.secondaryText)
+                    .contentTransition(.interpolate)
+                    .animation(Theme.quickSpring, value: model.headerTitle)
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 10)
+            .frame(height: 22)
+            .background(Capsule().fill(Theme.fill))
 
             Spacer()
 
@@ -82,13 +88,15 @@ struct ExpandedPanelView: View {
         let parts = TimeText.clockParts(model.remaining)
         let engine = model.engine
         return HStack(alignment: .center, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 0) {
+            // Minutes lead; seconds sit smaller and dimmer beside them, so the time reads at a glance.
+            HStack(alignment: .firstTextBaseline, spacing: 1) {
                 Text(parts.major)
+                    .font(.system(size: 46, weight: .semibold).monospacedDigit())
                     .foregroundStyle(Theme.primaryText)
                 Text(parts.minor)
+                    .font(.system(size: 24, weight: .medium).monospacedDigit())
                     .foregroundStyle(Theme.tertiaryText)
             }
-            .font(.system(size: 40, weight: .medium).monospacedDigit())
             .kerning(-0.5)
             .contentTransition(.numericText(countsDown: true))
             .animation(.snappy(duration: 0.3), value: TimeText.displaySeconds(model.remaining))
@@ -104,9 +112,10 @@ struct ExpandedPanelView: View {
                     }
                 } else {
                     moreMenu
-                    CircleIconButton(systemName: "stop.fill", size: 28, iconSize: 10, help: "Stop and reset") {
+                    CapsuleButton(title: "Stop", systemName: "stop.fill", height: 28) {
                         model.stop()
                     }
+                    .help("Stop and reset")
                     CircleIconButton(
                         systemName: engine.isRunning ? "pause.fill" : "play.fill",
                         size: 28, iconSize: 11, foreground: .black, background: .white,

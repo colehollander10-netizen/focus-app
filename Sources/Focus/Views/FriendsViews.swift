@@ -121,7 +121,10 @@ struct FriendsTabView: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(spacing: 0) {
                         ForEach(rows, id: \.member.id) { row in
-                            FriendRow(member: row.member, activity: row.activity, photo: client.photo(for: row.member))
+                            FriendRow(member: row.member, activity: row.activity, photo: client.photo(for: row.member),
+                                      canCheer: client.canCheer(row.member, now: model.now)) { emoji in
+                                client.cheer(row.member, emoji: emoji)
+                            }
                         }
                     }
                 }
@@ -166,9 +169,23 @@ struct FriendRow: View {
     var member: FriendMember
     var activity: FriendActivity?
     var photo: NSImage?
+    /// False for 30 s after cheering this friend (the relay's limit).
+    var canCheer = true
+    var onCheer: (String) -> Void = { _ in }
+    // CLT workaround for @State (see CLTStateCompat.swift)
+    private var _hovering = SwiftUICore.State(wrappedValue: false)
+    private var hovering: Bool { get { _hovering.wrappedValue } nonmutating set { _hovering.wrappedValue = newValue } }
+
+    init(member: FriendMember, activity: FriendActivity?, photo: NSImage?, canCheer: Bool = true,
+         onCheer: @escaping (String) -> Void = { _ in }) {
+        self.member = member
+        self.activity = activity
+        self.photo = photo
+        self.canCheer = canCheer
+        self.onCheer = onCheer
+    }
 
     var body: some View {
-        let status = member.status
         HStack(spacing: 10) {
             FriendAvatar(id: member.id, name: member.name, image: photo, activity: activity, size: 26)
             VStack(alignment: .leading, spacing: 1) {
@@ -182,7 +199,45 @@ struct FriendRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 1) {
+            if hovering && activity != nil {
+                cheerButtons.transition(.opacity)
+            } else {
+                stats.transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 42)
+        .hoverHighlight()
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hovering = h } }
+    }
+
+    /// One tap sends a cheer. It shows on their pill with their next update.
+    @ViewBuilder private var cheerButtons: some View {
+        if canCheer {
+            HStack(spacing: 2) {
+                ForEach(FriendCheer.emoji, id: \.self) { emoji in
+                    Button { onCheer(emoji) } label: {
+                        Text(emoji)
+                            .font(.system(size: 15))
+                            .frame(width: 28, height: 28)
+                            .background(Circle().fill(Theme.fill))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(PressScaleStyle())
+                    .help("Cheer \(member.name) on")
+                    .accessibilityLabel("Cheer \(member.name) on with \(emoji)")
+                }
+            }
+        } else {
+            Text("Cheer sent")
+                .font(Theme.captionMedium)
+                .foregroundStyle(Theme.secondaryText)
+        }
+    }
+
+    private var stats: some View {
+        let status = member.status
+        return VStack(alignment: .trailing, spacing: 1) {
                 Text(TimeText.short(TimeInterval(status.todayFocusSeconds)))
                     .font(Theme.bodyMedium.monospacedDigit())
                     .foregroundStyle(Theme.primaryText)
@@ -191,10 +246,6 @@ struct FriendRow: View {
                     .foregroundStyle(Theme.tertiaryText)
             }
             .help("Focus time today and focus score (share of focus time spent off distracting apps and sites)")
-        }
-        .padding(.horizontal, 6)
-        .frame(height: 42)
-        .hoverHighlight()
     }
 
     private var statusText: String {
@@ -220,20 +271,52 @@ struct FriendRow: View {
 /// Up to three photos of friends who are focusing right now, for the menu bar item.
 struct MenuBarFriends: View {
     @EnvironmentObject var model: AppModel
+    var size: CGFloat = 12
 
     var body: some View {
         let now = model.friends.serverNow(model.now)
         let focusing = model.friends.friends.filter { $0.activity(serverNow: now) == .focusing }
         if !focusing.isEmpty {
-            HStack(spacing: -4) {
+            HStack(spacing: -size / 3) {
                 ForEach(Array(focusing.prefix(3).enumerated()), id: \.element.id) { index, member in
                     FriendAvatar(id: member.id, name: member.name, image: model.friends.photo(for: member),
-                                 activity: .focusing, size: 12, separated: true)
+                                 activity: .focusing, size: size, separated: true)
                         .zIndex(Double(3 - index))
                 }
             }
             .help(focusing.map(\.name).joined(separator: ", ") + " focusing")
         }
+    }
+}
+
+/// The pill's friend slot: a cheer bubble for a few seconds when one arrives, otherwise who's focusing.
+struct PillFriends: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Group {
+            if let cheer = model.friends.incomingCheer {
+                HStack(spacing: 4) {
+                    Text(cheer.emoji).font(.system(size: 13))
+                    Text(cheer.name)
+                        .font(Theme.captionMedium)
+                        .foregroundStyle(Theme.primaryText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 64, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(Capsule().fill(Theme.fill))
+                .help("\(cheer.name) cheered you on")
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
+            } else {
+                MenuBarFriends(size: 20)
+                    .transition(.opacity)
+            }
+        }
+        .animation(Theme.spring, value: model.friends.incomingCheer)
     }
 }
 

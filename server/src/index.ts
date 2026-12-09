@@ -1,7 +1,9 @@
 // Focus friends relay: one Durable Object per friend code holds each member's latest status.
 //
-// POST   /v1/rooms/:code/presence          body: { memberId, token, name, status, photo? }  → { members, serverTime }
+// POST   /v1/rooms/:code/presence          body: { memberId, token, name, status, photo? }  → { members, serverTime, cheers }
 //          photo: base64 JPEG (≤ 16 KB) to set, "" to remove, absent to keep.
+//          cheers: cheers sent to this member since their last update (delivered once, then dropped).
+// POST   /v1/rooms/:code/cheer             body: { memberId, token, to, emoji }              → 204
 // GET    /v1/rooms/:code/members/:id/photo  headers: X-Member-Id + Authorization: Bearer (the viewer) → image/jpeg
 // DELETE /v1/rooms/:code/members/:id        header: Authorization: Bearer <token>                  → 204
 //
@@ -34,6 +36,19 @@ interface Member {
   status: Status;
   updatedAt: number;
 }
+
+/** One of a fixed set, so a cheer can never carry a message. */
+const CHEER_EMOJI = ["👏", "🔥", "💪", "🎉"];
+interface Cheer {
+  from: string;
+  emoji: string;
+  at: number;
+}
+/** Undelivered cheers wait at most this long; each member holds at most MAX_CHEERS. */
+const CHEER_TTL_MS = 3600 * 1000;
+const MAX_CHEERS = 10;
+/** One cheer per sender to the same friend in this window. */
+const CHEER_GAP_MS = 30 * 1000;
 
 interface Stored extends Member {
   tokenHash: string;
@@ -158,10 +173,13 @@ async function readBody(request: Request): Promise<Record<string, unknown>> {
 
 const memberKey = (id: string) => `m:${id}`;
 const photoKey = (id: string) => `p:${id}`;
+const cheersKey = (id: string) => `c:${id}`;
+/** When each sender last cheered this member, kept apart from the queue so delivery doesn't reset the limit. */
+const cheerGapKey = (id: string) => `g:${id}`;
 
 export class Room extends DurableObject<Env> {
   async presence(id: string, tok: string, memberName: string, newPhoto: Uint8Array | null | undefined,
-                 status: Status): Promise<Member[]> {
+                 status: Status): Promise<{ members: Member[]; cheers: Cheer[] }> {
     const live = await this.liveMembers();
     const tokenHash = await sha256(tok);
     const existing = live.get(id);
@@ -179,7 +197,43 @@ export class Room extends DurableObject<Env> {
     const record: Stored = { id, name: memberName, photoVersion, status, updatedAt: Date.now(), tokenHash };
     await this.ctx.storage.put<Stored>(memberKey(id), record);
     live.set(id, record);
-    return [...live.values()].map(({ tokenHash: _, ...member }) => member);
+    const waiting = (await this.ctx.storage.get<Cheer[]>(cheersKey(id))) ?? [];
+    if (waiting.length) await this.ctx.storage.delete(cheersKey(id));
+    const now = Date.now();
+    return {
+      members: [...live.values()].map(({ tokenHash: _, ...member }) => member),
+      cheers: waiting.filter((c) => now - c.at <= CHEER_TTL_MS && live.has(c.from)),
+    };
+  }
+
+  /** Queues a cheer for another live member, delivered with their next presence update. */
+  async cheer(from: string, tok: string, to: string, emoji: string): Promise<void> {
+    await this.authorize(from, tok);
+    if (from === to) throw new HttpError(400, "can't cheer yourself");
+    if (!(await this.liveMembers()).has(to)) throw new HttpError(404, "no such member");
+    const now = Date.now();
+    const last = (await this.ctx.storage.get<Record<string, number>>(cheerGapKey(to))) ?? {};
+    if (now - (last[from] ?? 0) < CHEER_GAP_MS) throw new HttpError(429, "too many cheers");
+    const recent = Object.fromEntries(Object.entries(last).filter(([, at]) => now - at < CHEER_GAP_MS));
+    recent[from] = now;
+    const queue = ((await this.ctx.storage.get<Cheer[]>(cheersKey(to))) ?? []).filter((c) => now - c.at <= CHEER_TTL_MS);
+    queue.push({ from, emoji, at: now });
+    // One transaction (the object runs one request at a time; this keeps both writes together).
+    await this.ctx.storage.put({ [cheerGapKey(to)]: recent, [cheersKey(to)]: queue.slice(-MAX_CHEERS) });
+  }
+
+  /** Drops everything a departed member left behind: their own inbox and limits, and cheers they sent. */
+  private async forget(ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    await this.ctx.storage.delete(ids.flatMap((id) => [memberKey(id), photoKey(id), cheersKey(id), cheerGapKey(id)]));
+    const gone = new Set(ids);
+    for (const [key, queue] of await this.ctx.storage.list<Cheer[]>({ prefix: "c:" })) {
+      const kept = queue.filter((c) => !gone.has(c.from));
+      if (kept.length !== queue.length) {
+        if (kept.length) await this.ctx.storage.put(key, kept);
+        else await this.ctx.storage.delete(key);
+      }
+    }
   }
 
   /** A member's photo, for another live member of the room. */
@@ -190,7 +244,7 @@ export class Room extends DurableObject<Env> {
 
   async leave(id: string, tok: string): Promise<void> {
     await this.authorize(id, tok);
-    await this.ctx.storage.delete([memberKey(id), photoKey(id)]);
+    await this.forget([id]);
   }
 
   private async authorize(id: string, tok: string): Promise<void> {
@@ -205,10 +259,10 @@ export class Room extends DurableObject<Env> {
     const live = new Map<string, Stored>();
     const expired: string[] = [];
     for (const m of (await this.ctx.storage.list<Stored>({ prefix: "m:" })).values()) {
-      if (now - m.updatedAt > EXPIRE_MS) expired.push(memberKey(m.id), photoKey(m.id));
+      if (now - m.updatedAt > EXPIRE_MS) expired.push(m.id);
       else live.set(m.id, m);
     }
-    if (expired.length) await this.ctx.storage.delete(expired);
+    await this.forget(expired);
     return live;
   }
 }
@@ -223,9 +277,15 @@ async function route(request: Request, env: Env): Promise<Response> {
 
   if (parts.length === 4 && parts[3] === "presence" && request.method === "POST") {
     const body = await readBody(request);
-    const members = await room.presence(
+    const { members, cheers } = await room.presence(
       memberId(body.memberId), token(body.token), name(body.name), photo(body.photo), parseStatus(body.status));
-    return json({ members, serverTime: Date.now() });
+    return json({ members, cheers, serverTime: Date.now() });
+  }
+  if (parts.length === 4 && parts[3] === "cheer" && request.method === "POST") {
+    const body = await readBody(request);
+    if (typeof body.emoji !== "string" || !CHEER_EMOJI.includes(body.emoji)) throw new HttpError(400, "emoji is invalid");
+    await room.cheer(memberId(body.memberId), token(body.token), memberId(body.to), body.emoji);
+    return new Response(null, { status: 204 });
   }
   if (parts.length === 6 && parts[3] === "members" && parts[5] === "photo" && request.method === "GET") {
     const auth = request.headers.get("authorization") ?? "";
@@ -250,7 +310,10 @@ export default {
       if (error instanceof HttpError) return json({ error: error.message }, error.status);
       // Errors thrown inside the Durable Object arrive as plain Errors with the message intact.
       const message = error instanceof Error ? error.message : "";
-      const known: Record<string, number> = { "token does not match": 403, "not a member": 403, "room is full": 409 };
+      const known: Record<string, number> = {
+        "token does not match": 403, "not a member": 403, "room is full": 409,
+        "can't cheer yourself": 400, "no such member": 404, "too many cheers": 429,
+      };
       if (message in known) return json({ error: message }, known[message]);
       console.error(error);
       return json({ error: "internal error" }, 500);

@@ -175,14 +175,37 @@ public struct FriendMember: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// A one-tap cheer from a friend: one emoji from a fixed set, never free text.
+public struct FriendCheer: Codable, Equatable, Sendable {
+    /// The sender's member id.
+    public var from: String
+    public var emoji: String
+    /// Epoch milliseconds (server clock).
+    public var at: Int64
+
+    /// Matches the relay's list; anything else is refused there and ignored here.
+    public static let emoji = ["👏", "🔥", "💪", "🎉"]
+    /// The relay accepts one cheer per sender to the same friend in this window.
+    public static let gap: TimeInterval = 30
+
+    public init(from: String, emoji: String, at: Int64) {
+        self.from = from
+        self.emoji = emoji
+        self.at = at
+    }
+}
+
 /// The relay's reply to a presence update.
 public struct FriendRoom: Codable, Equatable, Sendable {
     public var members: [FriendMember]
     public var serverTime: Int64
+    /// Cheers sent to this Mac since its last update. Nil from relays that predate cheers.
+    public var cheers: [FriendCheer]?
 
-    public init(members: [FriendMember], serverTime: Int64) {
+    public init(members: [FriendMember], serverTime: Int64, cheers: [FriendCheer]? = nil) {
         self.members = members
         self.serverTime = serverTime
+        self.cheers = cheers
     }
 
     public var serverDate: Date { Date(timeIntervalSince1970: TimeInterval(serverTime) / 1000) }

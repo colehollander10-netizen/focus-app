@@ -7,9 +7,12 @@ mid-round, the pill turns orange, then a callout drops down, then it turns red a
 - **Pomodoro rounds** with tasks: focus on one thing, or up to three at once.
 - **Per-app and per-site tracking**: see where each round really went, with a focus score.
 - **Tasks** with time tracked per task, **Stats** for the week, and **History** of every round.
-- **Friends**: see who else is focusing right now. Only your status, focus time and score are shared.
-  App names, sites and tasks never leave your Mac.
+- **Friends**: see who else is focusing right now, with their photos on your pill, and send a one-tap
+  cheer (👏 🔥 💪 🎉). Only your status, focus time and score are shared. App names, sites and tasks never
+  leave your Mac.
 - **End-of-day card** you can copy as an image.
+- **Full-screen breaks** that cover the screen with the countdown, so a break is a real break. Press Esc to hide one.
+- **Timesheet export**: save every round as a CSV file (*Settings › Data › Export*).
 - Keyboard-first: global hotkeys, `focus://` URL commands for Raycast and Shortcuts.
 
 <p align="center">
@@ -25,26 +28,31 @@ mid-round, the pill turns orange, then a callout drops down, then it turns red a
 <sub>Screenshots use demo data.</sub>
 
 Swift package with a `FocusCore` library (timer engine, usage tracking, stats, persistence) and a
-`Focus` AppKit/SwiftUI app. macOS 14 or later.
+`Focus` AppKit/SwiftUI app. Builds with the Command Line Tools for Xcode 26 or newer.
 
 ## Build and run on your Mac
 
-Needs only the **Xcode Command Line Tools** (full Xcode is not required). If you don't have them,
-run `xcode-select --install`.
+Needs macOS 15 or later (Liquid Glass shows on macOS 26+) and the **Command Line Tools for Xcode 26**
+or newer. Full Xcode is not required. If you don't have them, run `xcode-select --install`.
 
 ```bash
 git clone https://github.com/colehollander10-netizen/focus-app.git
 cd focus-app
-bash scripts/make-app.sh --open
+bash scripts/make-app.sh
 ```
 
-That builds the release binary, wraps it into `Focus.app`, signs it (your Apple Development
-certificate if you have one, otherwise ad-hoc), installs it to `~/Applications/Focus.app`, and
-starts it as a launch agent (`~/Library/LaunchAgents/com.colehollander.focus.plist`): Focus opens at
-login and comes back on its own if something kills it, and your round picks up where it was. Quit from
-the menu to stop it. To remove the agent: `launchctl bootout gui/$(id -u)/com.colehollander.focus` and
-delete the plist. Focus has no Dock icon; look for the ring icon in the menu bar. Click it to open the panel,
-right-click for quick controls, or press ⌥Space from anywhere.
+That builds the app, signs it (your Apple Development certificate if you have one, otherwise ad-hoc),
+installs it to `~/Applications/Focus.app`, and starts it. Focus has no Dock icon. Look for the floating
+pill at the top of your screen: click it to open the panel, right-click it for quick controls, drag it
+anywhere, or press ⌥Space from anywhere. You can switch to a menu bar icon in *Settings › General*.
+
+Focus runs as a launch agent (`~/Library/LaunchAgents/com.colehollander.focus.plist`), so it opens at
+login, comes back on its own if something kills it, and your round picks up where it was. Quit from the
+pill's right-click menu to stop it. To remove the agent: `launchctl bootout gui/$(id -u)/com.colehollander.focus`
+and delete the plist.
+
+**Update later:** in the `focus-app` folder, run `git pull && bash scripts/make-app.sh`. Your history,
+tasks and settings stay where they are.
 
 ## Using it
 
@@ -67,7 +75,11 @@ right-click for quick controls, or press ⌥Space from anywhere.
 
 The **Friends** tab shows friends who use Focus: their photo, whether they're focusing, distracted, on a
 break or not focusing, their focus time today, and their focus score. Friends who are focusing also show as
-small photos next to the timer in the menu bar.
+small photos next to the timer in the menu bar and on the pill.
+
+**Cheers:** hover a friend in the Friends tab and click 👏, 🔥, 💪 or 🎉. They see it on their pill (and as a
+notification) within about 20 seconds. Cheers are emoji only, never text, and you can cheer each friend once
+every 30 seconds.
 
 What friends see of you: your name, your photo, that same status, your focus time today and your score.
 App and site names, tasks and timers never leave your Mac. Set your photo in *Settings › Friends*: choose a

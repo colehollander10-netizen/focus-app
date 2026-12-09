@@ -48,7 +48,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var breakEndSound: SoundChoice = .purr
     public var notificationsEnabled = true
     public var hotKey: HotKeyPreset = .optionSpace
-    public var displayMode: DisplayMode = .menuBar
+    public var displayMode: DisplayMode = .floatingPill
     /// Global shortcut that hides or shows the floating pill.
     public var pillHotKey: HotKeyPreset = .controlOptionH
     public var pillHidden = false
@@ -62,6 +62,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var nudgeOnDistraction = true
     /// Close the distracting tab (or hide the distracting app) automatically if the callout is ignored.
     public var strictMode = false
+    /// Cover every screen with a break countdown while a break runs.
+    public var fullscreenBreaks = true
     public var idleThreshold: TimeInterval = 120
     public var rules: [CategoryRule] = CategoryRule.defaults
     /// Which built-in rule list `rules` already includes (0 for settings saved before versioning).
@@ -73,7 +75,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case timer, soundsEnabled, focusEndSound, breakEndSound, notificationsEnabled, hotKey, displayMode
         case pillHotKey, pillHidden, pillCenter
-        case trackApps, trackBrowserDomains, distractionThreshold, nudgeOnDistraction, strictMode, idleThreshold, rules, defaultRulesVersion, friends
+        case trackApps, trackBrowserDomains, distractionThreshold, nudgeOnDistraction, strictMode, fullscreenBreaks, idleThreshold, rules, defaultRulesVersion, friends
     }
 
     public init(from decoder: Decoder) throws {
@@ -94,6 +96,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         distractionThreshold = (try? c.decodeIfPresent(TimeInterval.self, forKey: .distractionThreshold)) ?? d.distractionThreshold
         nudgeOnDistraction = (try? c.decodeIfPresent(Bool.self, forKey: .nudgeOnDistraction)) ?? d.nudgeOnDistraction
         strictMode = (try? c.decodeIfPresent(Bool.self, forKey: .strictMode)) ?? d.strictMode
+        fullscreenBreaks = (try? c.decodeIfPresent(Bool.self, forKey: .fullscreenBreaks)) ?? d.fullscreenBreaks
         idleThreshold = (try? c.decodeIfPresent(TimeInterval.self, forKey: .idleThreshold)) ?? d.idleThreshold
         rules = (try? c.decodeIfPresent([CategoryRule].self, forKey: .rules)) ?? d.rules
         defaultRulesVersion = (try? c.decodeIfPresent(Int.self, forKey: .defaultRulesVersion)) ?? 0

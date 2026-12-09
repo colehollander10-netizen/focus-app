@@ -12,6 +12,18 @@ mid-round, the pill turns orange, then a callout drops down, then it turns red a
 - **End-of-day card** you can copy as an image.
 - Keyboard-first: global hotkeys, `focus://` URL commands for Raycast and Shortcuts.
 
+<p align="center">
+  <img src="docs/screenshots/session.png" width="32%" alt="Session tab: focus score and time per app">
+  <img src="docs/screenshots/friends.png" width="32%" alt="Friends tab: who is focusing right now">
+  <img src="docs/screenshots/stats.png" width="32%" alt="Stats tab: today and this week">
+</p>
+<p align="center">
+  <img src="docs/screenshots/tasks.png" width="32%" alt="Tasks tab with time tracked per task">
+  <img src="docs/screenshots/history.png" width="32%" alt="History tab: every round with its apps and score">
+</p>
+
+<sub>Screenshots use demo data.</sub>
+
 Swift package with a `FocusCore` library (timer engine, usage tracking, stats, persistence) and a
 `Focus` AppKit/SwiftUI app. macOS 14 or later.
 
@@ -61,13 +73,21 @@ What friends see of you: your name, your photo, that same status, your focus tim
 App and site names, tasks and timers never leave your Mac. Set your photo in *Settings › Friends*: choose a
 file, or paste your Slack photo link (in Slack, right-click your profile photo › Copy Image Address).
 
-**Set up a group:** open *Settings › Friends*, turn on sharing, enter your name and the server address,
-click **New** to make a friend code, then **Copy Link** and send the link to your friend. When they open the
-link on their Mac (`focus://join?code=…&server=…`), Focus joins the same group. Anyone with the code can
-join, so share it like a password. **Leave** removes you from the group.
+**How groups work:** a group is one friend code on one server. Whoever starts the group runs the server,
+and everyone they invite uses it. The invite link carries the server address, so friends who join from a
+link don't set anything up.
 
-**The server** is a small Cloudflare Worker in `server/` (one Durable Object per friend code; it keeps only
-each member's latest status and a 160 px photo, and drops members who have been silent for 7 days). To run your own:
+**Join a friend's group:** open the invite link they send you (`focus://join?code=…&server=…`) on your
+Mac and click **Join**. Focus fills in the code and server. Add your name and photo in *Settings › Friends*.
+
+**Start your own group:** deploy the server (below), then open *Settings › Friends*, turn on sharing,
+enter your name and your server address, click **New** to make a friend code, and click **Copy Link**.
+Send the link to your friends. Anyone with the code can join, so share it like a password. **Leave**
+removes you from the group.
+
+**The server** is a small Cloudflare Worker in `server/`. It runs on the free plan. It uses one Durable
+Object per friend code, keeps only each member's latest status and a 160 px photo, and drops members who
+have been silent for 7 days. Focus has no built-in server, so nothing is shared until you join or start a group.
 
 ```bash
 cd server

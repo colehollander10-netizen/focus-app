@@ -48,6 +48,18 @@ public struct FriendsSettings: Codable, Equatable, Sendable {
     }
 
     /// focus://join?code=…&server=… — open it on a friend's Mac to join the same group.
+    /// Fills in the code and server from a pasted focus://join link. Returns false when the text isn't one.
+    public mutating func applyInvite(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parts = URLComponents(string: trimmed), parts.scheme == "focus", parts.host == "join",
+              let code = parts.queryItems?.first(where: { $0.name == "code" })?.value else { return false }
+        self.code = FriendCode.normalize(code)
+        if let server = parts.queryItems?.first(where: { $0.name == "server" })?.value, !server.isEmpty {
+            serverURL = server
+        }
+        return true
+    }
+
     public var inviteLink: URL? {
         guard let server, FriendCode.isValid(code) else { return nil }
         var parts = URLComponents()

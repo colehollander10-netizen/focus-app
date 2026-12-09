@@ -368,7 +368,7 @@ struct FriendsSettingsPage: View {
                 title: "Group",
                 footer: "Everyone with the same friend code sees each other. Treat it like a password."
             ) {
-                SettingsRow(title: "Friend code") {
+                SettingsRow(title: "Friend code", detail: "Or paste a friend's invite link here.") {
                     HStack(spacing: 6) {
                         SettingsTextField(placeholder: "k7qm-3xvd-9fhw-tz2p", text: codeBinding)
                             .frame(width: 190)
@@ -378,7 +378,7 @@ struct FriendsSettingsPage: View {
                     }
                 }
                 SettingsRow(title: "Server", detail: "The relay that passes status between Macs.") {
-                    SettingsTextField(placeholder: "https://…workers.dev", text: $model.settings.friends.serverURL)
+                    SettingsTextField(placeholder: "https://…workers.dev", text: serverBinding)
                         .frame(width: 260)
                 }
                 SettingsRow(title: "Invite", detail: inviteDetail(settings), divider: false) {
@@ -432,7 +432,14 @@ struct FriendsSettingsPage: View {
     private var codeBinding: Binding<String> {
         Binding(
             get: { model.settings.friends.code },
-            set: { model.settings.friends.code = FriendCode.normalize($0) })
+            set: { if !model.settings.friends.applyInvite($0) { model.settings.friends.code = FriendCode.normalize($0) } })
+    }
+
+    // A pasted invite link fills in both fields, wherever it lands.
+    private var serverBinding: Binding<String> {
+        Binding(
+            get: { model.settings.friends.serverURL },
+            set: { if !model.settings.friends.applyInvite($0) { model.settings.friends.serverURL = $0 } })
     }
 
     private func inviteDetail(_ settings: FriendsSettings) -> String {

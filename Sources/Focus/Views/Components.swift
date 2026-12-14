@@ -42,6 +42,9 @@ struct VisualEffectBackground: NSViewRepresentable {
 
 /// Liquid Glass surface (macOS 26+), with a blurred-material fallback for older systems.
 struct GlassSurface: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorSchemeContrast) private var contrast
+    var palette: GlassPalette = .graphite
     var cornerRadius: CGFloat
     var tint: Color = .clear
     var borderColor: Color = Theme.hairline
@@ -49,13 +52,17 @@ struct GlassSurface: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if #available(macOS 26.0, *) {
+        if opaque {
+            content.background(shape.fill(palette.glass))
+                .background(shape.fill(Color(white: 0.1)))
+                .overlay(shape.strokeBorder(.white.opacity(0.3), lineWidth: 1))
+        } else if #available(macOS 26.0, *) {
             content
-                // State color (amber, red, green) as a wash over the glass: the glass tint alone is too subtle.
+                // State color as a wash over the glass: the glass tint alone is too subtle.
                 .background(shape.fill(tint))
                 // Dark glass tint (Apple's guidance: tint the glass, don't paint under it) keeps white text
                 // readable on bright wallpapers.
-                .glassEffect(.regular.tint(Color.black.opacity(0.45)), in: shape)
+                .glassEffect(.regular.tint(contrast == .increased ? .black.opacity(0.8) : palette.glass), in: shape)
                 .overlay(shape.strokeBorder(borderColor, lineWidth: borderColor == Theme.hairline ? 0.5 : 1))
                 .shadow(color: .black.opacity(shadow ? 0.28 : 0), radius: 22, x: 0, y: 12)
         } else {
@@ -66,6 +73,7 @@ struct GlassSurface: ViewModifier {
                         shape.fill(LinearGradient(
                             colors: [Color(white: 0.24).opacity(0.78), Color(white: 0.13).opacity(0.86)],
                             startPoint: .top, endPoint: .bottom))
+                        shape.fill(palette.glass)
                         shape.fill(tint)
                         shape.fill(LinearGradient(colors: [Color.white.opacity(0.07), .clear], startPoint: .top, endPoint: .center))
                     }
@@ -78,8 +86,8 @@ struct GlassSurface: ViewModifier {
 }
 
 extension View {
-    func glassSurface(cornerRadius: CGFloat, tint: Color = .clear, border: Color = Theme.hairline, shadow: Bool = true) -> some View {
-        modifier(GlassSurface(cornerRadius: cornerRadius, tint: tint, borderColor: border, shadow: shadow))
+    func glassSurface(cornerRadius: CGFloat, tint: Color = .clear, border: Color = Theme.hairline, shadow: Bool = true, palette: GlassPalette = .graphite) -> some View {
+        modifier(GlassSurface(palette: palette, cornerRadius: cornerRadius, tint: tint, borderColor: border, shadow: shadow))
     }
 }
 
@@ -160,7 +168,8 @@ struct CapsuleButton: View {
 struct PressScaleStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .brightness(configuration.isPressed ? 0.06 : 0)
             .opacity(configuration.isPressed ? 0.85 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
@@ -272,12 +281,14 @@ struct MeterBar: View {
 /// Phase glyph with a progress ring, used in the pill.
 struct PhaseGlyph: View {
     var phase: Phase
+    var accent: Color
     var progress: Double
     var size: CGFloat = 26
     var warning = false
+    var completed = false
 
     var body: some View {
-        let accent = warning ? Theme.warning : Theme.accent(for: phase)
+        let accent = completed ? Theme.focusGreen : (warning ? Theme.warning : self.accent)
         ZStack {
             Circle().stroke(Color.white.opacity(0.14), lineWidth: 2.2)
             Circle()
@@ -301,6 +312,7 @@ struct PhaseGlyph: View {
 
     /// nil draws the app's center dot.
     private var glyphName: String? {
+        if completed { return "checkmark" }
         if warning { return "exclamationmark" }
         switch phase {
         case .focus: return nil

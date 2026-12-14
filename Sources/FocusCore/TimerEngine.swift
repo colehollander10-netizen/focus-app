@@ -175,6 +175,26 @@ public struct TimerEngine: Codable, Equatable, Sendable {
         return finishPhase(endedAt: deadline, natural: true, now: now)
     }
 
+    /// Start a single custom round without changing future rounds.
+    public mutating func startFocus(for duration: TimeInterval, at now: Date) -> [EngineEvent] {
+        guard phase == .focus, isIdle, duration.isFinite, duration > 0 else { return [] }
+        let events = start(at: now)
+        phaseDuration = duration
+        runState = .running(deadline: now.addingTimeInterval(duration))
+        return events
+    }
+
+    /// Treat inactive time as a pause, keeping the planned length unchanged.
+    public mutating func excludeIdle(_ seconds: TimeInterval, at now: Date) {
+        let amount = min(elapsed(at: now), seconds)
+        guard phase == .focus, amount > 0 else { return }
+        switch runState {
+        case .running(let end): runState = .running(deadline: end.addingTimeInterval(amount))
+        case .paused(let left): runState = .paused(remaining: left + amount)
+        case .idle: break
+        }
+    }
+
     /// Apply a new config. The running phase keeps its length; idle phases pick up the new duration.
     public mutating func updateConfig(_ newConfig: TimerConfig) {
         config = newConfig
@@ -232,6 +252,13 @@ extension TimerEngine {
         runState = .idle
         phaseStartedAt = nil
         phaseDuration = config.duration(for: phase)
+    }
+
+    /// Edit only the time left. Preserve work already credited and the pause state.
+    public mutating func setRemaining(_ seconds: TimeInterval, at now: Date) {
+        guard !isIdle, seconds.isFinite, seconds >= 1, remaining(at: now) > 0 else { return }
+        phaseDuration = elapsed(at: now) + seconds
+        runState = isPaused ? .paused(remaining: seconds) : .running(deadline: now.addingTimeInterval(seconds))
     }
 
     /// Add time to the phase in progress (running or paused). Returns false when nothing is in progress.

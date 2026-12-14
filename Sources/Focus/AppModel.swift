@@ -1,12 +1,13 @@
 #if canImport(AppKit)
 import AppKit
+import EventKit
 import Combine
 import FocusCore
 import SwiftUI
 import UniformTypeIdentifiers
 
 enum PanelTab: String, CaseIterable, Identifiable {
-    case session, tasks, friends, stats, history
+    case session, tasks, friends, stats
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -14,7 +15,6 @@ enum PanelTab: String, CaseIterable, Identifiable {
         case .tasks: return "Tasks"
         case .friends: return "Friends"
         case .stats: return "Stats"
-        case .history: return "History"
         }
     }
 }
@@ -30,11 +30,11 @@ struct CurrentActivity: Equatable {
 enum NudgeStage: Int, Comparable {
     /// On task.
     case none
-    /// On a distracting app or site, still inside the grace period: the menu bar item turns orange.
+    /// On a distracting app or site, still inside the grace period: the menu bar item turns amber.
     case drifting
     /// Past the threshold: a callout drops from the menu bar.
     case callout
-    /// Ignored the callout: it turns red, shakes and makes noise.
+    /// Ignored the callout: it shakes and makes noise.
     case angry
 
     static func < (lhs: NudgeStage, rhs: NudgeStage) -> Bool { lhs.rawValue < rhs.rawValue }
@@ -75,9 +75,69 @@ struct DayWrap: Equatable {
 final class AppModel: NSObject, ObservableObject {
     static let shared = AppModel()
 
+    let ambient = AmbientPlayer()
+    @Published var quiet = false
+    @Published var focusUnavailable = false
+    @Published var breakPhoto: NSImage?
+    @Published var manualPresentation = false { didSet { updatePresentation() } }
+    @Published private(set) var presenting = false
+    @Published var pillHovered = false
+    @Published private(set) var completedAt: Date?
+    var sharingDetected = false { didSet { if oldValue != sharingDetected { updatePresentation() } } }
+
+    private func updatePresentation() {
+        let active = manualPresentation || (settings.comfort.hideWhileSharing && sharingDetected)
+        if active != presenting {
+            presenting = active
+            if active { setExpanded(false); pillHovered = false }
+            refreshComfort(at: Date())
+        }
+    }
+
+    func changeRemaining(_ seconds: TimeInterval, at date: Date) {
+        guard !engine.isIdle, engine.remaining(at: date) > 0 else { return }
+        recovery = nil
+        lastMinuteDismissed = false
+        engine.setRemaining(seconds, at: date)
+        commit(date)
+    }
+
     // Timer
     @Published private(set) var engine: TimerEngine
     @Published private(set) var now = Date()
+
+    @Published var customTime = ""
+    @Published var invalidTime = false
+    var pendingIntention: String?
+    lazy var eventStore = EKEventStore()
+    @Published var nextMeeting: Date?
+    @Published var calendarDenied = false
+
+    // A checkpoint belongs to exactly one transition. Restore only the record and
+    // task credits produced by that transition, never an old copy of the task list.
+    struct Recovery {
+        let engine: TimerEngine
+        let started: Date?
+        let usage: UsageLedger
+        let away: TimeInterval
+        let callouts: Int
+        let previousRecord: UUID?
+        let credited: [UUID]
+        let natural: Bool
+        let expires: Date
+        let title: String
+        let resume: Bool
+        let nextRest: TimeInterval
+    }
+    @Published private(set) var recovery: Recovery?
+    @Published private(set) var eyeRestUntil: Date?
+    @Published private(set) var reminder: Reminder?
+    @Published private(set) var celebration = 0
+    private var celebrationReset: Task<Void, Never>?
+    private var eyeRestAt: TimeInterval = 1200
+    private var lastMinuteDismissed = false
+    private var messageUntil: Date?
+    private var awayReview = AwayReview()
 
     // Tracking
     @Published private(set) var roundUsage = UsageLedger()
@@ -102,7 +162,25 @@ final class AppModel: NSObject, ObservableObject {
         didSet { if settings != oldValue { settingsDidChange(from: oldValue) } }
     }
     @Published var tasks: TaskList {
-        didSet { if tasks != oldValue { persistTasks() } }
+        didSet {
+            if tasks != oldValue {
+                if tasks.focusIDs != oldValue.focusIDs {
+                    pendingIntention = nil
+                    if recovery?.natural == true { recovery = nil }
+                }
+                if tasks.items.contains(where: { item in
+                    item.isDone && oldValue.items.contains { $0.id == item.id && !$0.isDone }
+                }) {
+                    celebration += 1
+                    celebrationReset?.cancel()
+                    celebrationReset = Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .seconds(2))
+                        if !Task.isCancelled { self?.celebration = 0 }
+                    }
+                }
+                persistTasks()
+            }
+        }
     }
     @Published private(set) var history: [RoundRecord]
 
@@ -116,6 +194,7 @@ final class AppModel: NSObject, ObservableObject {
     @Published var stageLayout = StageLayout()
     /// Drag events from the pill; the window controller moves the window.
     var onPillDrag: ((PillDragPhase) -> Void)?
+    @Published var focusNewTask = false
     @Published var selectedTab: PanelTab = .session
 
     let store: JSONStore
@@ -158,7 +237,13 @@ final class AppModel: NSObject, ObservableObject {
         }
         monitor.threshold = settings.distractionThreshold
         tracker.browserTrackingEnabled = settings.trackBrowserDomains
+        if settings.comfort.scene == .photo {
+            breakPhoto = NSImage(contentsOf: store.url(for: "break-photo.jpg"))
+        }
         restoreSnapshot()
+        if engine.phase == .focus {
+            eyeRestAt = (floor(engine.elapsed(at: Date()) / 1200) + 1) * 1200
+        }
     }
 
     /// Called once from applicationDidFinishLaunching.
@@ -186,7 +271,7 @@ final class AppModel: NSObject, ObservableObject {
     var pillVisible: Bool { settings.displayMode == .floatingPill }
     var remaining: TimeInterval { engine.remaining(at: now) }
     var progress: Double { engine.progress(at: now) }
-    var accent: Color { Theme.accent(for: engine.phase) }
+    var accent: Color { engine.isPaused ? Theme.paused : Theme.accent(for: engine.phase) }
     var rounds: Int { engine.config.rounds }
     var currentTask: TaskItem? { tasks.currentTask }
 
@@ -225,11 +310,11 @@ final class AppModel: NSObject, ObservableObject {
 
     /// Label for the primary action when idle.
     var startTitle: String {
-        if engine.isFresh { return "Start Focus" }
+        if engine.isFresh { return "Start focus" }
         switch engine.phase {
-        case .focus: return "Start Round \(engine.round)"
-        case .shortBreak: return "Start Break"
-        case .longBreak: return "Start Long Break"
+        case .focus: return "Start round \(engine.round)"
+        case .shortBreak: return "Start break"
+        case .longBreak: return "Start long break"
         }
     }
 
@@ -244,20 +329,6 @@ final class AppModel: NSObject, ObservableObject {
     var todaySummary: StatsSummary {
         StatsCalculator.summary(records: history, on: now, categorizer: categorizer,
                                 extraUsage: roundUsage, extraFocus: inProgressFocusSeconds, topCount: 5)
-    }
-
-    var lastSevenDays: [DayStat] {
-        var days = StatsCalculator.lastDays(7, records: history, endingAt: now, categorizer: categorizer)
-        if !days.isEmpty { days[days.count - 1].focusSeconds += inProgressFocusSeconds }
-        return days
-    }
-
-    /// This week's working days: Monday through today, only days with focus time.
-    var thisWeek: [DayStat] {
-        var calendar = Calendar.current
-        calendar.firstWeekday = 2 // Monday
-        guard let monday = calendar.dateInterval(of: .weekOfYear, for: now)?.start else { return [] }
-        return lastSevenDays.filter { $0.day >= monday && $0.focusSeconds >= 60 }
     }
 
     /// Focus seconds in the current (unrecorded) round.
@@ -289,19 +360,28 @@ final class AppModel: NSObject, ObservableObject {
     // MARK: - Commands
 
     func startOrResume() {
-        let now = Date()
+        startFocus(at: Date(), duration: nil)
+    }
+
+    func startFocus(at now: Date, duration: TimeInterval?) {
+        guard !engine.isRunning else { return }
+        recovery = nil
         dismissDayWrap()
-        if engine.isFresh {
-            sessionUsage.removeAll()
-            sessionStartedAt = now
-        }
-        handle(engine.start(at: now), now: now)
+        if engine.isFresh { sessionUsage.removeAll() }
+        let events = duration.map { engine.startFocus(for: $0, at: now) } ?? engine.start(at: now)
+        handle(events, now: now)
         commit(now)
+    }
+
+    func toggleTimerFromKeyboard() {
+        if engine.isIdle && phase == .focus { startPlannedRound() }
+        else { togglePause() }
     }
 
     func togglePause() {
         let now = Date()
         if engine.isIdle { startOrResume(); return }
+        recovery = nil
         engine.togglePause(at: now)
         sampler.reset()
         commit(now)
@@ -309,6 +389,8 @@ final class AppModel: NSObject, ObservableObject {
 
     func stop() {
         let now = Date()
+        checkpoint(at: now, stop: true)
+        dismissRecap()
         handle(engine.stop(at: now), now: now)
         sessionStartedAt = nil
         clearNudge()
@@ -323,6 +405,8 @@ final class AppModel: NSObject, ObservableObject {
     /// Stop for the day: saves the round in progress (as unfinished), resets the set, and shows today's totals.
     func endDay() {
         if !engine.isFresh { stop() }
+        recovery = nil
+        reminder = nil
         dismissRecap()
         setExpanded(false)
         let summary = todaySummary
@@ -346,6 +430,13 @@ final class AppModel: NSObject, ObservableObject {
     func startRound(intention: String) {
         tasks.focus(on: intention)
         startOrResume()
+    }
+
+    var yesterdayTask: TaskItem? {
+        guard let last = history.last, Calendar.current.isDateInYesterday(last.endedAt),
+              let title = last.taskTitle else { return nil }
+        let titles = title.components(separatedBy: " + ")
+        return tasks.items.first { !$0.isDone && ($0.title == title || titles.contains($0.title)) }
     }
 
     /// Open tasks and recent round titles to offer in the "What are you working on?" field.
@@ -396,7 +487,11 @@ final class AppModel: NSObject, ObservableObject {
 
     /// Add 5 minutes to the phase in progress, for when you're in flow.
     func extendFiveMinutes() {
-        if engine.extend(by: 5 * 60) { commit(Date()) }
+        if engine.extend(by: 5 * 60) {
+            recovery = nil
+            lastMinuteDismissed = false
+            commit(Date())
+        }
     }
 
     func dismissRecap() {
@@ -419,6 +514,17 @@ final class AppModel: NSObject, ObservableObject {
         }
     }
 
+    /// A direct request starts the scheduled break even when automatic starts are off.
+    func takeBreakNow() {
+        guard engine.phase == .focus, !engine.isIdle else { return }
+        let now = Date()
+        checkpoint(at: now)
+        let events = engine.skip(at: now)
+        handle(events, now: now)
+        if engine.isIdle { handle(engine.start(at: now), now: now) }
+        commit(now)
+    }
+
     /// Skip from the break overlay: only ever ends a break, never a focus round that just started.
     func skipBreak() {
         guard engine.phase != .focus else { return }
@@ -427,6 +533,8 @@ final class AppModel: NSObject, ObservableObject {
 
     func skip() {
         let now = Date()
+        recovery = nil
+        dismissRecap()
         handle(engine.skip(at: now), now: now)
         commit(now)
     }
@@ -437,12 +545,23 @@ final class AppModel: NSObject, ObservableObject {
         settings.pillHidden.toggle()
     }
 
+    func toggleCompactPill() {
+        guard settings.displayMode == .floatingPill else { return }
+        settings.comfort.compact.toggle()
+        pillHovered = false
+        setExpanded(false)
+    }
+
     func resetPillPosition() {
-        settings.pillCenter = nil
+        var updated = settings
+        updated.comfort.displayPositions = [:]
+        updated.comfort.preferredDisplay = nil
+        updated.pillCenter = nil
+        settings = updated
     }
 
     func toggleExpanded() {
-        withAnimation(Theme.spring) { isExpanded.toggle() }
+        setExpanded(!isExpanded)
     }
 
     /// Where "Back to work" sends you: the last focus/neutral app, unless that's the browser you're distracted in.
@@ -506,8 +625,9 @@ final class AppModel: NSObject, ObservableObject {
     }
 
     func setExpanded(_ expanded: Bool) {
-        guard expanded != isExpanded else { return }
+        guard !expanded || !presenting, expanded != isExpanded else { return }
         withAnimation(Theme.spring) { isExpanded = expanded }
+        if expanded && reminder == .lastMinute { reminder = nil }
     }
 
     /// Classify an app/site from a context menu.
@@ -525,6 +645,8 @@ final class AppModel: NSObject, ObservableObject {
     }
 
     func deleteHistory() {
+        recovery = nil
+        awayReview = AwayReview()
         history.removeAll()
         persistHistory()
     }
@@ -564,6 +686,8 @@ final class AppModel: NSObject, ObservableObject {
     }()
 
     func deleteRecord(_ id: UUID) {
+        recovery = nil
+        awayReview.logged[id] = nil
         history.removeAll { $0.id == id }
         persistHistory()
     }
@@ -593,28 +717,189 @@ final class AppModel: NSObject, ObservableObject {
         return taskTimeCache?.seconds[task.title.lowercased()] ?? 0
     }
 
+    var showCompletion: Bool {
+        guard let completedAt, phase.isBreak, !quiet else { return false }
+        return now.timeIntervalSince(completedAt) < 1.2
+    }
+
+    var showLastMinute: Bool {
+        !quiet && engine.isRunning && phase == .focus && engine.phaseDuration > 60 && remaining <= 60
+            && settings.lastMinuteReminder && !lastMinuteDismissed
+    }
+
+    var extensionPreview: String {
+        guard let end = engine.phaseEndDate(at: now) else {
+            return "\(TimeText.clock(remaining + 300)) left when you resume"
+        }
+        return "Break at \(Self.clockFormatter.string(from: end.addingTimeInterval(300)))"
+    }
+
+    func extendFocus() {
+        guard phase == .focus else { return }
+        extendFiveMinutes()
+    }
+
+    private func checkpoint(at date: Date, stop: Bool = false, natural: Bool = false) {
+        guard !engine.isIdle else { recovery = nil; return }
+        let elapsed = engine.elapsed(at: date)
+        let focusTitle = elapsed < 1 ? "Round stopped" : "\(TimeText.short(elapsed)) focused"
+        let title = engine.phase.isBreak ? "Break stopped" : focusTitle
+        var frozen = engine
+        frozen.pause(at: date)
+        recovery = Recovery(engine: frozen, started: sessionStartedAt, usage: roundUsage,
+                            away: roundAwaySeconds, callouts: roundCallouts, previousRecord: history.last?.id,
+                            credited: !stop && phase == .focus ? tasks.focusIDs : [],
+                            natural: natural, expires: date.addingTimeInterval(natural ? 35 : 10),
+                            title: title, resume: engine.isRunning, nextRest: eyeRestAt)
+    }
+
+    func restoreRound() {
+        let date = Date()
+        guard let saved = recovery, saved.expires > date else { return }
+        recovery = nil
+        dismissRecap()
+        if history.last?.id != saved.previousRecord, let record = history.last,
+           record.startedAt == saved.engine.phaseStartedAt {
+            history.removeLast()
+            persistHistory()
+            if let seconds = awayReview.logged.removeValue(forKey: record.id) {
+                awayReview.activeStart = record.startedAt
+                awayReview.active = seconds
+            }
+            var updated = tasks
+            for i in updated.items.indices where saved.credited.contains(updated.items[i].id) {
+                updated.items[i].pomodoros = max(0, updated.items[i].pomodoros - 1)
+            }
+            tasks = updated
+        }
+        engine = saved.engine
+        engine.updateConfig(settings.timer)
+        if saved.natural { engine.extend(by: 300) }
+        if saved.resume { engine.resume(at: date) }
+        sessionStartedAt = saved.started
+        roundUsage = saved.usage
+        roundAwaySeconds = saved.away
+        roundCallouts = saved.callouts
+        eyeRestAt = saved.nextRest
+        lastMinuteDismissed = false
+        sampler.reset()
+        commit(date)
+    }
+
+    func skipEyeRest() {
+        eyeRestUntil = nil
+        eyeRestAt = engine.elapsed(at: Date()) + 1200
+        if reminder == .eyes { reminder = nil }
+    }
+
+    func dismissReminder() {
+        switch reminder {
+        case .lastMinute: lastMinuteDismissed = true
+        case .eyes: skipEyeRest()
+        case .undo: recovery = nil
+        case .returning: messageUntil = nil
+        case .away: awayReview = AwayReview()
+        case nil: break
+        }
+        reminder = nil
+    }
+
+    func excludeAway() {
+        guard case .away = reminder else { return }
+        let date = Date()
+        for i in history.indices {
+            guard let amount = awayReview.logged[history[i].id] else { continue }
+            history[i].focusSeconds = max(0, history[i].focusSeconds - amount)
+            history[i].awaySeconds = max(0, history[i].awaySeconds - amount)
+        }
+        if !awayReview.logged.isEmpty { persistHistory(); taskTimeCache = nil }
+        if engine.phaseStartedAt == awayReview.activeStart {
+            engine.excludeIdle(awayReview.active, at: date)
+            roundAwaySeconds = max(0, roundAwaySeconds - awayReview.active)
+        }
+        recovery = nil
+        awayReview = AwayReview()
+        commit(date)
+    }
+
+    private func updateReminders(_ date: Date) {
+        if let saved = recovery, saved.expires <= date { recovery = nil }
+        let running = phase == .focus && engine.isRunning
+        let left = engine.remaining(at: date)
+        let elapsed = engine.elapsed(at: date)
+        let idle = tracker.idleSeconds()
+        if let end = eyeRestUntil, end <= date || !running || !settings.eyeRests { skipEyeRest() }
+        // A real screen break resets the eye-rest interval. Never cover the screen
+        // as someone returns, or interrupt the last minute before a scheduled break.
+        if idle >= 60 || awayReview.total >= 300 { eyeRestAt = elapsed + 1200 }
+        if idle < settings.idleThreshold && awayReview.total > 0 && awayReview.total < 300 {
+            awayReview = AwayReview()
+        }
+        let eyeDue = !quiet && settings.eyeRests && running && left > 60 && idle < 60 && eyeRestUntil == nil
+        if eyeDue && elapsed >= eyeRestAt {
+            eyeRestUntil = date.addingTimeInterval(20)
+            eyeRestAt = elapsed + 1220
+        }
+        let next: Reminder?
+        if let saved = recovery, !saved.natural {
+            next = .undo(saved.title)
+        } else if quiet || eyeRestUntil != nil || dayWrap != nil {
+            next = nil
+        } else if awayReview.total >= 300 && idle < settings.idleThreshold {
+            next = .away(awayReview.total)
+        } else if eyeDue && eyeRestAt - elapsed <= 10 {
+            next = .eyes
+        } else if settings.displayMode == .menuBar && showLastMinute && !isExpanded && idle < settings.idleThreshold {
+            next = .lastMinute
+        } else if running, let until = messageUntil, date < until, let task = tasks.focusTitle {
+            next = .returning(task)
+        } else {
+            next = nil
+        }
+        if next != reminder { reminder = next }
+    }
+
     // MARK: - Tick
 
     @objc private func tickTimerFired() { tick() }
 
+    private var sleepBegan: Date?
+
     @objc private func systemDidWake() {
+        if let start = sleepBegan, settings.trackApps, phase == .focus,
+           let end = engine.phaseEndDate(at: Date()) {
+            let seconds = max(0, min(end, Date()).timeIntervalSince(start))
+            roundAwaySeconds += seconds
+            awayReview.add(seconds, started: engine.phaseStartedAt)
+            eyeRestAt = engine.elapsed(at: Date()) + 1200
+        }
+        sleepBegan = nil
         sampler.reset()
         tick()
     }
 
     @objc private func systemWillSleep() {
+        sleepBegan = Date()
         sampler.reset()
         saveSnapshot()
     }
 
     private func tick() {
         let now = Date()
+        refreshComfort(at: now)
         // Publish `now` only when the visible countdown changes (or every 30s), so open views
         // re-render once a second at most instead of on every 0.5s tick.
         let shown = TimeText.displaySeconds(engine.remaining(at: now))
-        if shown != lastPublishedSecond || now.timeIntervalSince(self.now) >= 30 {
+        if showCompletion || shown != lastPublishedSecond || now.timeIntervalSince(self.now) >= 30 {
             lastPublishedSecond = shown
             self.now = now
+        }
+        if let end = engine.phaseEndDate(at: now), now >= end {
+            if phase == .focus && now.timeIntervalSince(end) < 30 {
+                checkpoint(at: end, natural: true)
+            } else {
+                recovery = nil
+            }
         }
         let events = engine.tick(at: now)
         if !events.isEmpty {
@@ -624,6 +909,7 @@ final class AppModel: NSObject, ObservableObject {
         if now.timeIntervalSince(lastSampleAt) >= 0.95 {
             lastSampleAt = now
             sampleActivity(now)
+            updateReminders(now)
         }
         if engine.isRunning && now.timeIntervalSince(lastSnapshotAt) > 15 {
             saveSnapshot()
@@ -696,6 +982,10 @@ final class AppModel: NSObject, ObservableObject {
         let dt = sampler.sample(at: now)
         let away = tracker.idleSeconds() >= settings.idleThreshold
         if away != isAway { isAway = away }
+        if away {
+            roundAwaySeconds += dt
+            awayReview.add(dt, started: engine.phaseStartedAt)
+        }
 
         guard let sample = tracker.currentSample() else {
             // Our own UI (settings window) is frontmost: don't count it either way.
@@ -717,7 +1007,6 @@ final class AppModel: NSObject, ObservableObject {
         if activity != currentActivity { currentActivity = activity }
 
         if away {
-            roundAwaySeconds += dt
             clearNudge()
         } else {
             roundUsage.add(sample.key, appName: sample.appName, seconds: dt)
@@ -750,14 +1039,14 @@ final class AppModel: NSObject, ObservableObject {
         let threshold = max(settings.distractionThreshold, 3)
         var stage: NudgeStage = seconds >= threshold * 3 ? .angry : (seconds >= threshold ? .callout : .drifting)
         if let until = snoozedUntil[key], until > now { stage = .drifting }
-        if !settings.nudgeOnDistraction { stage = min(stage, .drifting) }
+        if quiet || !settings.nudgeOnDistraction { stage = min(stage, .drifting) }
 
         if stage == .angry {
             let firstTime = nudgeStage != .angry
             if firstTime || now.timeIntervalSince(lastAngerAt) >= 20 {
                 lastAngerAt = now
                 angerPulse += 1
-                if settings.soundsEnabled { Sounds.play(named: firstTime ? "Funk" : "Basso", volume: 0.5) }
+                if !quiet && settings.soundsEnabled { Sounds.play(named: firstTime ? "Funk" : "Basso", volume: 0.5) }
             }
             if settings.strictMode && firstTime {
                 nudgeStage = .angry
@@ -775,10 +1064,25 @@ final class AppModel: NSObject, ObservableObject {
     // MARK: - Events
 
     private func handle(_ events: [EngineEvent], now: Date) {
+        let naturalEnd = events.contains {
+            if case .phaseEnded(let summary) = $0 { return summary.natural }
+            return false
+        }
         for event in events {
             switch event {
-            case .phaseStarted(let phase, _, _):
+            case .phaseStarted(let phase, let round, _):
                 if phase == .focus {
+                    lastMinuteDismissed = false
+                    eyeRestAt = 1200
+                    customTime = ""
+                    invalidTime = false
+                    pendingIntention = nil
+                    if round > 1 || sessionStartedAt != nil {
+                        messageUntil = now.addingTimeInterval(6)
+                    }
+                    if !quiet && settings.soundsEnabled && !naturalEnd {
+                        Sounds.play(named: "Tink", volume: 0.18)
+                    }
                     roundUsage.removeAll()
                     roundAwaySeconds = 0
                     roundCallouts = 0
@@ -789,9 +1093,12 @@ final class AppModel: NSObject, ObservableObject {
                 }
             case .phaseEnded(let summary):
                 if summary.phase == .focus { recordFocusRound(summary) }
-                if summary.natural { announceEnd(of: summary) }
+                if summary.natural {
+                    if summary.phase == .focus { completedAt = now }
+                    announceEnd(of: summary)
+                }
             case .phaseReady(let phase, let round):
-                if events.contains(where: { if case .phaseEnded(let s) = $0 { return s.natural } else { return false } }) {
+                if naturalEnd {
                     notify(
                         title: phase == .focus ? "Ready for round \(round)?" : "Time for a break",
                         body: phase == .focus ? "Press start when you're ready to focus." : "Round complete. Start your \(phase.title.lowercased()) when ready.")
@@ -813,11 +1120,12 @@ final class AppModel: NSObject, ObservableObject {
             startedAt: summary.startedAt, endedAt: summary.endedAt, plannedSeconds: summary.planned,
             focusSeconds: summary.elapsed, completed: completed, roundIndex: summary.round,
             taskTitle: tasks.focusTitle, usage: roundUsage.sorted, awaySeconds: roundAwaySeconds)
+        awayReview.finished(record)
         history.append(record)
         persistHistory()
         if completed { tasks.creditPomodoro() }
         // Only for rounds that just ended, not ones recovered from a stale session at launch.
-        if summary.natural && Date().timeIntervalSince(summary.endedAt) < 120 {
+        if !quiet && summary.natural && Date().timeIntervalSince(summary.endedAt) < 120 {
             let breakdown = FocusBreakdown.of(record.usage, using: categorizer)
             let top = record.usage.max { $0.seconds < $1.seconds }
             let task = tasks.currentTask
@@ -832,8 +1140,8 @@ final class AppModel: NSObject, ObservableObject {
     private func announceEnd(of summary: PhaseSummary) {
         let next = engine.phase
         let auto = engine.isRunning
-        if settings.soundsEnabled {
-            Sounds.play(summary.phase == .focus ? settings.focusEndSound : settings.breakEndSound)
+        if !quiet && settings.soundsEnabled {
+            if summary.phase == .focus || auto { Sounds.play(summary.phase == .focus ? settings.focusEndSound : settings.breakEndSound) }
         }
         guard auto else { return } // phaseReady posts its own notification
         switch summary.phase {
@@ -849,20 +1157,38 @@ final class AppModel: NSObject, ObservableObject {
     }
 
     private func notify(title: String, body: String) {
-        guard settings.notificationsEnabled else { return }
+        guard !quiet, settings.notificationsEnabled else { return }
         notifier.post(title: title, body: body)
     }
 
     /// Publish engine changes and persist.
     private func commit(_ now: Date) {
         self.now = now
+        refreshComfort(at: now)
+        updateReminders(now)
         saveSnapshot()
     }
 
     // MARK: - Settings
 
     private func settingsDidChange(from old: AppSettings) {
+        if settings.pillHidden || settings.displayMode != old.displayMode { pillHovered = false }
+        if settings.comfort != old.comfort {
+            updatePresentation()
+            refreshComfort(at: Date())
+            updateReminders(Date())
+        }
+        if settings.eyeRests != old.eyeRests {
+            skipEyeRest()
+        }
+        if !settings.trackApps {
+            awayReview = AwayReview()
+            if case .away = reminder { reminder = nil }
+        }
         if settings.timer != old.timer { engine.updateConfig(settings.timer) }
+        if settings.lastMinuteReminder != old.lastMinuteReminder || settings.displayMode != old.displayMode {
+            updateReminders(Date())
+        }
         if settings.rules != old.rules { categorizer = settings.categorizer }
         monitor.threshold = settings.distractionThreshold
         tracker.browserTrackingEnabled = settings.trackBrowserDomains
@@ -930,7 +1256,7 @@ final class AppModel: NSObject, ObservableObject {
 enum Sounds {
     @MainActor
     static func play(_ choice: SoundChoice) {
-        play(named: choice.rawValue, volume: 0.55)
+        play(named: choice.rawValue, volume: 0.32)
     }
 
     @MainActor

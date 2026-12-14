@@ -53,7 +53,7 @@ struct FriendAvatar: View {
         switch activity {
         case .focusing: return Theme.focusGreen
         case .distracted: return Theme.warning
-        case .onBreak: return Theme.breakTeal
+        case .onBreak: return Theme.breakBlue
         case .idle, nil: return nil
         }
     }
@@ -262,7 +262,7 @@ struct FriendRow: View {
         switch activity {
         case .focusing: return Theme.focusGreen
         case .distracted: return Theme.warning
-        case .onBreak: return Theme.breakTeal
+        case .onBreak: return Theme.breakBlue
         case .idle, nil: return Theme.tertiaryText
         }
     }
@@ -384,7 +384,7 @@ struct FriendsSettingsPage: View {
                 SettingsRow(title: "Invite", detail: inviteDetail(settings), divider: false) {
                     HStack(spacing: 6) {
                         if settings.isReady {
-                            CapsuleButton(title: "Leave", tint: Theme.angry, height: 28) { leave() }
+                            CapsuleButton(title: "Leave", tint: Theme.destructive, height: 28) { leave() }
                         }
                         CapsuleButton(title: copied ? "Copied" : "Copy Link", height: 28) { copyInvite() }
                             .disabled(settings.inviteLink == nil)

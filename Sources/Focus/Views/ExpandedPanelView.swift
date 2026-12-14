@@ -10,22 +10,37 @@ struct ExpandedPanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            timerRow.padding(.top, 10)
-            HStack {
-                Text(model.doneText)
-                Spacer()
-                Text(model.nextTransitionText)
-            }
-            .font(Theme.caption)
-            .foregroundStyle(Theme.tertiaryText)
-            .padding(.top, 2)
+            // Keep the stage height stable when a round starts or a break ends.
+            VStack(spacing: 0) {
+                timerRow
+                HStack {
+                    Text(model.nextTransitionText)
+                    Spacer()
+                    Text(model.doneText)
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                .font(Theme.text(12, .medium).monospacedDigit())
+                .foregroundStyle(Theme.primaryText.opacity(0.85))
 
-            SegmentedProgressBar(
-                total: model.rounds,
-                completed: model.engine.completedRounds,
-                currentProgress: model.progress,
-                inFocus: model.engine.phase == .focus && !model.engine.isIdle)
-                .padding(.top, 8)
+                SegmentedProgressBar(
+                    total: model.rounds,
+                    completed: model.engine.completedRounds,
+                    currentProgress: model.progress,
+                    inFocus: model.engine.phase == .focus && !model.engine.isIdle)
+                    .padding(.top, 8)
+
+                if model.engine.phase == .focus && !model.engine.isIdle {
+                    focusActions.padding(.top, 12)
+                } else if model.engine.phase == .focus {
+                    RoundPlanner().padding(.top, 12)
+                } else if let saved = model.recovery {
+                    CapsuleButton(title: saved.natural ? "5 more minutes of focus" : "Undo break",
+                                  systemName: "arrow.uturn.backward", height: 30) { model.restoreRound() }
+                        .padding(.top, 12)
+                }
+            }
+            .frame(height: 134)
+            .padding(.top, 6)
 
             TaskSlot().padding(.top, 12)
 
@@ -39,7 +54,6 @@ struct ExpandedPanelView: View {
                 case .tasks: TasksTabView()
                 case .friends: FriendsTabView()
                 case .stats: StatsTabView()
-                case .history: HistoryTabView()
                 }
             }
             .frame(height: Theme.tabContentHeight, alignment: .top)
@@ -49,19 +63,52 @@ struct ExpandedPanelView: View {
         }
         .padding(Theme.panelPadding)
         .frame(width: Theme.panelWidth)
-        .glassSurface(cornerRadius: Theme.panelCorner)
+        .glassSurface(cornerRadius: Theme.panelCorner, palette: model.settings.comfort.palette)
         .animation(Theme.quickSpring, value: model.selectedTab)
+    }
+
+    private var focusActions: some View {
+        let next = model.engine.nextPhase
+        let duration = TimeText.short(model.engine.config.duration(for: next))
+        return HStack(spacing: 8) {
+            Button(action: model.extendFocus) {
+                actionLabel("5 min", icon: "plus")
+            }
+            .accessibilityLabel("Add five minutes to this round")
+            .help("\(model.extensionPreview) (⌘+)")
+
+            Button(action: model.takeBreakNow) {
+                actionLabel("Break now", icon: "cup.and.saucer.fill")
+            }
+            .help("End this round and start a \(duration) break (⌘B)")
+        }
+        .buttonStyle(PressScaleStyle())
+    }
+
+    private func actionLabel(_ title: String, icon: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(Theme.text(12, .bold))
+                .foregroundStyle(Theme.primaryText)
+            Text(title).font(Theme.text(13, .semibold))
+        }
+        .foregroundStyle(Theme.primaryText)
+        .frame(maxWidth: .infinity, minHeight: 34)
+        .background(RoundedRectangle(cornerRadius: Theme.controlRadius).fill(Color.white.opacity(0.11)))
+        .hoverHighlight(cornerRadius: Theme.controlRadius)
+        .contentShape(Rectangle())
     }
 
     private var header: some View {
         HStack(spacing: 6) {
             HStack(spacing: 6) {
-                Circle()
-                    .fill(model.engine.isFresh ? Theme.tertiaryText : model.accent)
-                    .frame(width: 6, height: 6)
+                Image(systemName: model.celebration > 0 ? "checkmark.circle.fill" : "circle.fill")
+                    .font(Theme.text(model.celebration > 0 ? 13 : 6))
+                    .foregroundStyle(model.celebration > 0 ? Theme.focusGreen : (model.engine.isFresh ? Theme.tertiaryText : model.accent))
+                    .symbolEffect(.bounce, value: model.celebration)
                 Text(model.headerTitle)
                     .font(Theme.captionMedium)
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundStyle(Theme.primaryText.opacity(0.85))
                     .contentTransition(.interpolate)
                     .animation(Theme.quickSpring, value: model.headerTitle)
             }
@@ -94,13 +141,16 @@ struct ExpandedPanelView: View {
                     .font(.system(size: 46, weight: .semibold).monospacedDigit())
                     .foregroundStyle(Theme.primaryText)
                 Text(parts.minor)
-                    .font(.system(size: 24, weight: .medium).monospacedDigit())
-                    .foregroundStyle(Theme.tertiaryText)
+                    .font(.system(size: 28, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Theme.primaryText.opacity(0.68))
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
             .kerning(-0.5)
-            .contentTransition(.numericText(countsDown: true))
+            .contentTransition(.numericText(value: model.remaining.rounded(.up)))
+            .modifier(CountdownInteraction())
             .animation(.snappy(duration: 0.3), value: TimeText.displaySeconds(model.remaining))
-            .opacity(engine.isPaused ? 0.5 : 1)
+            .opacity(engine.isPaused ? 0.78 : 1)
 
             Spacer(minLength: 12)
 
@@ -108,17 +158,18 @@ struct ExpandedPanelView: View {
                 if engine.isIdle {
                     if !engine.isFresh { moreMenu }
                     CapsuleButton(title: model.startTitle, systemName: "play.fill", prominent: true, height: 28) {
-                        model.startOrResume()
+                        if engine.phase == .focus { model.startPlannedRound() }
+                        else { model.startOrResume() }
                     }
                 } else {
-                    moreMenu
+                    if engine.phase.isBreak { moreMenu }
                     CapsuleButton(title: "Stop", systemName: "stop.fill", height: 28) {
                         model.stop()
                     }
-                    .help("Stop and reset")
+                    .help("Stop and reset. Press ⌘R within 10 seconds to undo.")
                     CircleIconButton(
                         systemName: engine.isRunning ? "pause.fill" : "play.fill",
-                        size: 28, iconSize: 11, foreground: .black, background: .white,
+                        size: 34, iconSize: 13, foreground: .black, background: .white,
                         help: engine.isRunning ? "Pause (Space)" : "Resume (Space)"
                     ) {
                         model.togglePause()
@@ -130,7 +181,7 @@ struct ExpandedPanelView: View {
         .animation(Theme.quickSpring, value: engine.isIdle)
     }
 
-    /// Less frequent controls: +5 minutes, skip, reset.
+    /// Controls for breaks and idle phases.
     private var moreMenu: some View {
         let engine = model.engine
         return Menu {

@@ -130,7 +130,11 @@ struct IntentionField: View {
                 .font(Theme.body)
                 .foregroundStyle(Theme.primaryText)
                 .focused($focused)
-                .onSubmit { model.startRound(intention: draft) }
+                .onSubmit { model.pendingIntention = draft; model.startPlannedRound() }
+                .onChange(of: draft) { _, title in model.pendingIntention = title }
+                .onChange(of: model.currentTask?.id) { _, _ in
+                    if model.engine.isIdle { draft = model.currentTask?.title ?? "" }
+                }
                 .onKeyPress(.upArrow) { cycle(-1); return .handled }
                 .onKeyPress(.downArrow) { cycle(1); return .handled }
             if focused {
@@ -154,11 +158,11 @@ struct IntentionField: View {
                 .strokeBorder(focused ? Color.white.opacity(0.22) : Color.clear, lineWidth: 0.5))
         .animation(Theme.quickSpring, value: focused)
         .onAppear {
-            draft = model.currentTask?.title ?? ""
+            draft = model.pendingIntention ?? model.currentTask?.title ?? ""
             // Opening the panel by click or hotkey lands you in the field: type, Return, go.
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 120_000_000)
-                focused = true
+                if model.selectedTab != .tasks && model.isExpanded { focused = true }
             }
         }
     }

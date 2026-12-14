@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Renders Focus's app icon (dark squircle, tomato progress ring, bolt) to an .icns. Pure stdlib."""
+"""Renders Focus's app icon (dark squircle, sage progress ring, bolt) to an .icns. Pure stdlib."""
 import math, struct, sys, zlib
 
 def png(size, pixels):
@@ -49,7 +49,7 @@ def render(size):
                     ang = (math.atan2(x - c, -(y - c)) + 2 * math.pi) % (2 * math.pi)
                     if abs(d - ring_r) <= ring_w / 2:
                         if ang <= 2 * math.pi * 0.72:
-                            r, g, b = 1.0, 0.37 + 0.1 * (ang / 6.28), 0.27
+                            r, g, b = 120 / 255, 198 / 255, 163 / 255
                         else:
                             r, g, b = 0.32, 0.32, 0.34
                     elif in_poly(x, y, bolt):

@@ -3,7 +3,7 @@ import FocusCore
 import SwiftUI
 
 /// Past focus rounds grouped by day, newest first.
-struct HistoryTabView: View {
+struct HistorySettings: View {
     @EnvironmentObject var model: AppModel
 
     private struct DayGroup: Identifiable {
@@ -20,24 +20,22 @@ struct HistoryTabView: View {
                 title: "No history yet",
                 message: "Finished focus rounds are saved here with the apps you used.")
         } else {
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: []) {
-                    ForEach(groups) { group in
-                        HStack {
-                            Text(dayTitle(group.day))
-                                .font(Theme.sectionHeader)
-                                .foregroundStyle(Theme.secondaryText)
-                            Spacer()
-                            Text(TimeText.short(group.records.reduce(0) { $0 + $1.focusSeconds }))
-                                .font(Theme.caption)
-                                .foregroundStyle(Theme.tertiaryText)
-                        }
-                        .padding(.horizontal, 6)
-                        .padding(.top, 8)
-                        .padding(.bottom, 2)
-                        ForEach(group.records) { record in
-                            HistoryRow(record: record)
-                        }
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(groups) { group in
+                    HStack {
+                        Text(dayTitle(group.day))
+                            .font(Theme.sectionHeader)
+                            .foregroundStyle(Theme.secondaryText)
+                        Spacer()
+                        Text(TimeText.short(group.records.reduce(0) { $0 + $1.focusSeconds }))
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.top, 8)
+                    .padding(.bottom, 2)
+                    ForEach(group.records) { record in
+                        HistoryRow(record: record)
                     }
                 }
             }
@@ -46,7 +44,7 @@ struct HistoryTabView: View {
 
     private func grouped(_ records: [RoundRecord]) -> [DayGroup] {
         let cal = Calendar.current
-        let byDay = Dictionary(grouping: records.suffix(500)) { cal.startOfDay(for: $0.startedAt) }
+        let byDay = Dictionary(grouping: records) { cal.startOfDay(for: $0.startedAt) }
         return byDay
             .map { DayGroup(day: $0.key, records: $0.value.sorted { $0.startedAt > $1.startedAt }) }
             .sorted { $0.day > $1.day }
@@ -56,6 +54,7 @@ struct HistoryTabView: View {
         let cal = Calendar.current
         if cal.isDateInToday(day) { return "Today" }
         if cal.isDateInYesterday(day) { return "Yesterday" }
+        if !cal.isDate(day, equalTo: model.now, toGranularity: .year) { return day.formatted(date: .abbreviated, time: .omitted) }
         return day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
     }
 }
@@ -71,7 +70,7 @@ struct HistoryRow: View {
                 .fill(record.completed ? Theme.focusGreen : Theme.tertiaryText)
                 .frame(width: 5, height: 5)
                 .frame(width: 10)
-                .help(record.completed ? "Completed" : "Stopped early")
+                .help(record.completed ? "Completed" : "\(TimeText.short(record.focusSeconds)) focused")
             VStack(alignment: .leading, spacing: 0) {
                 Text(record.taskTitle ?? "Round \(record.roundIndex)")
                     .font(Theme.body)
@@ -79,7 +78,7 @@ struct HistoryRow: View {
                     .lineLimit(1)
                 Text("\(AppModel.clockFormatter.string(from: record.startedAt)) – \(AppModel.clockFormatter.string(from: record.endedAt)) · \(TimeText.short(record.focusSeconds))")
                     .font(Theme.caption)
-                    .foregroundStyle(Theme.tertiaryText)
+                    .foregroundStyle(Theme.secondaryText)
             }
             Spacer(minLength: 6)
             HStack(spacing: -4) {

@@ -2,11 +2,11 @@
 
 A native macOS focus timer that watches what you actually do during a round. It lives in the menu bar
 (or as a floating Liquid Glass pill you can drag anywhere). If you drift to X, YouTube or Reddit
-mid-round, the pill turns orange, then a callout drops down, then it turns red and shakes.
+mid-round, the pill turns amber, then a callout drops down, then it shakes.
 
 - **Pomodoro rounds** with tasks: focus on one thing, or up to three at once.
 - **Per-app and per-site tracking**: see where each round really went, with a focus score.
-- **Tasks** with time tracked per task, **Stats** for the week, and **History** of every round.
+- **Tasks** with time tracked per task, **Stats** with arrows to browse weeks, and every round in **Settings › History**.
 - **Friends**: see who else is focusing right now, with their photos on your pill, and send a one-tap
   cheer (👏 🔥 💪 🎉). Only your status, focus time and score are shared. App names, sites and tasks never
   leave your Mac.
@@ -22,7 +22,7 @@ mid-round, the pill turns orange, then a callout drops down, then it turns red a
 </p>
 <p align="center">
   <img src="docs/screenshots/tasks.png" width="32%" alt="Tasks tab with time tracked per task">
-  <img src="docs/screenshots/history.png" width="32%" alt="History tab: every round with its apps and score">
+  <img src="docs/screenshots/history.png" width="32%" alt="History: every round with its apps and score">
 </p>
 
 <sub>Screenshots use demo data.</sub>
@@ -58,18 +58,44 @@ tasks and settings stay where they are.
 
 - Before a round, type what you're working on and press **Return** to start. **↑/↓** cycle through
   open tasks and recent rounds. Leave it empty to start without a task.
-- In the panel: **Space** pause/resume, **Esc** close, **1–4** switch tabs, **⌘,** settings.
+- Press **⌘/** in the panel to open **Settings → Shortcuts**. Assign optional global shortcuts there for the timer, five extra minutes, an early break, undo and presentation mode.
+- In the panel, **⌘Return** starts, pauses or resumes. **⌘+** adds five minutes of focus, **⌘B** starts a break and **⌘T** edits the countdown. **⌘R** undoes a recent stop or returns to focus while the option is visible, including on the full-screen break.
+- Press **⌘N** to add a task, **⌘1–4** to switch tabs, **⌘5** for History, **⌘,** for Settings and **Esc** to close. Outside text fields, **Space** controls the timer and **1–4** switch tabs.
 - The task stays out of the menu bar. Hover the menu bar item or pill to see it.
 - The Tasks tab is your backlog. Park things there for later.
-- **+5** adds five minutes to the current round when you're in flow.
+- During a running or paused focus round, click **+5 min** under the timer as often as you need.
+  **Break now** ends the round and starts your scheduled short or long break, even with automatic breaks off.
+  You can also right-click the menu bar timer or floating pill for both actions.
 - **Done for the day?** Click **End day** in the panel header, then click again to confirm (or right-click the menu bar item › End Day). It saves the
   round in progress, resets the timer, and shows today's totals.
 - **On a call?** Pause the timer (Space) for a short one, or End Day/Stop for a long meeting. A call isn't
   focus work, and Focus can't tell a call from deep work in the same app.
-- When a round ends, a recap card shows your focus %, top app and how often you got called out,
+- When a round ends, a recap card shows your focus %, top app and how many nudges you received,
   and asks whether you finished the task: **Done** checks it off, **Keep going** keeps it for the next round.
 - Right-click any app or site in the Session tab to mark it Focus, Neutral or Distracting.
 - Strict mode (Settings › Tracking) closes the distracting tab or hides the app if you ignore the callout.
+
+### Small timer shortcuts
+
+- For a single custom round, enter `45m`, `1h 15m`, or `until 3:30` beside the clock before starting. The next round uses your usual length. A bare time like 3:30 means the next 3:30 within 12 hours.
+- In the last minute, the pill shows **+5 min** and a coffee cup for **Break now**. In menu bar mode, a small card offers the same choices. Hover over **+5 min** to preview the new break time.
+- **Undo** is available for 10 seconds after Stop or Break now. After a round finishes on its own, you have 35 seconds to choose **5 more minutes of focus**. This continues the same round.
+- With app tracking on, Focus asks whether to count five or more minutes of detected away time. Excluding it puts that time back on a running round and adjusts any affected history entries.
+- The Session tab can offer yesterday’s unfinished task. The end-of-day card shows your longest round.
+
+In **Settings → General → Reminders**, turn off the last-minute reminder or full-screen break suggestions, or opt into either of these features.
+
+- **Eye rests** dim the screen for 20 seconds after 20 minutes of focus. Skip from the advance reminder or press Esc. Your focus timer keeps counting down.
+- **Focus until my next meeting** requests Calendar access when you turn it on. Click the suggested time to end a round at the next busy event. Focus checks your calendars locally and does not save event details.
+
+### Make Focus fit your day
+
+- Double-click the countdown on the pill or in the panel to edit the time left. Enter minutes, a countdown like `12:30`, or an end time like `until 3:30`. Scrolling over the digits adjusts a minute at a time. Edits keep the elapsed time and pause state.
+- Hover over the pill to see the task and finish time. Press **⌘K** in the open panel to switch between compact and regular size. To switch from any app, assign **⌃⌥K** to **Toggle compact pill** in Shortcuts. **Compact pill** hides controls until you hover or reach the final minute. Hold Option to click through the collapsed pill. Drag near a screen edge or center to snap. Focus remembers positions by display.
+- Right-click the pill or menu bar timer and choose **Presentation Mode** before sharing. Use the display icon in the menu bar to exit. Automatic hiding covers mirrored displays and detected SharePlay windows. Other sharing apps can still show Focus.
+- In **Settings → General**, choose a glass color, a full-screen break background, and a soundscape. The four soundscapes are synthesized locally and fade out when you pause or take a break. Choosing a photo saves a resized copy in Focus’s Application Support folder.
+- **Quiet hours** silence audio, notifications and automatic reminders without stopping the timer. Equal start and end times mean all day. **Follow Mac Focus** depends on macOS granting access and sharing a Focus status.
+- Set **Daily plan** to the number of rounds you want. It defaults to one set. After two weeks, Stats compares average round lengths by start time over the last 28 days. It requires at least two time windows with rounds on three different days each.
 
 ## Friends
 

@@ -5,19 +5,17 @@ import FocusCore
 
 /// Colors, fonts and metrics shared by the pill, panel and settings.
 enum Theme {
-    static let tomato = Color(red: 1.00, green: 0.37, blue: 0.27)
-    static let tomatoDeep = Color(red: 0.90, green: 0.22, blue: 0.18)
-    static let breakTeal = Color(red: 0.25, green: 0.80, blue: 0.66)
-    static let longBreakBlue = Color(red: 0.38, green: 0.64, blue: 1.00)
-    static let focusGreen = Color(red: 0.19, green: 0.82, blue: 0.35)
-    static let warning = Color(red: 1.00, green: 0.62, blue: 0.04)
-    static let distracting = Color(red: 1.00, green: 0.42, blue: 0.24)
-    static let angry = Color(red: 0.94, green: 0.20, blue: 0.20)
+    static let focusGreen = Color(red: 120/255, green: 198/255, blue: 163/255)
+    static let breakBlue = Color(red: 131/255, green: 185/255, blue: 232/255)
+    static let longBreakLavender = Color(red: 181/255, green: 161/255, blue: 222/255)
+    static let paused = Color(red: 170/255, green: 169/255, blue: 178/255)
+    static let warning = Color(red: 0.90, green: 0.73, blue: 0.46)
+    static let distracting = warning
+    static let destructive = Color(red: 0.94, green: 0.20, blue: 0.20)
 
-    // Color washes laid over the dark glass for alert states.
-    static let glassWarn = Color(red: 1.00, green: 0.55, blue: 0.05).opacity(0.24)
-    static let glassAngry = Color(red: 0.95, green: 0.15, blue: 0.15).opacity(0.34)
-    static let glassGood = Color(red: 0.20, green: 0.80, blue: 0.40).opacity(0.16)
+    static let glassWarn = warning.opacity(0.16)
+    static let glassAngry = warning.opacity(0.28)
+    static let glassGood = focusGreen.opacity(0.16)
     static let neutralDot = Color.white.opacity(0.35)
 
     static let primaryText = Color.white
@@ -51,9 +49,9 @@ enum Theme {
 
     static func accent(for phase: Phase) -> Color {
         switch phase {
-        case .focus: return tomato
-        case .shortBreak: return breakTeal
-        case .longBreak: return longBreakBlue
+        case .focus: return focusGreen
+        case .shortBreak: return breakBlue
+        case .longBreak: return longBreakLavender
         }
     }
 

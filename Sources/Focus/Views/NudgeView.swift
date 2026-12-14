@@ -19,6 +19,9 @@ struct NudgeRootView: View {
             } else if let wrap = model.dayWrap {
                 DayWrapView(wrap: wrap)
                     .transition(.move(edge: .top).combined(with: .opacity))
+            } else if let reminder = model.reminder {
+                ReminderCard(reminder: reminder)
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .padding(.horizontal, Theme.shadowInset)
@@ -38,6 +41,7 @@ struct NudgeRootView: View {
         .animation(Theme.spring, value: model.nudgeStage >= .callout)
         .animation(Theme.spring, value: model.recap)
         .animation(Theme.spring, value: model.dayWrap)
+        .animation(Theme.quickSpring, value: model.reminder)
     }
 }
 
@@ -73,17 +77,22 @@ struct DayWrapView: View {
             if wrap.focusSeconds > 0 {
                 HStack(spacing: 8) {
                     stat(TimeText.short(wrap.focusSeconds), "focused")
-                    stat("\(wrap.rounds)", wrap.rounds == 1 ? "round" : "rounds")
-                    stat(wrap.percent.map { "\($0)%" } ?? "–", "on task")
-                    stat("\(wrap.tasksDone)", wrap.tasksDone == 1 ? "task done" : "tasks done")
+                    if wrap.rounds > 0 { stat("\(wrap.rounds)", wrap.rounds == 1 ? "round" : "rounds") }
+                    if let percent = wrap.percent { stat("\(percent)%", "on task") }
+                    if wrap.tasksDone > 0 { stat("\(wrap.tasksDone)", wrap.tasksDone == 1 ? "task done" : "tasks done") }
                 }
             }
 
+            if let longest = StatsCalculator.records(model.history, on: model.now).max(by: { $0.focusSeconds < $1.focusSeconds }) {
+                Text("Your longest round was \(TimeText.short(longest.focusSeconds)), starting at \(AppModel.clockFormatter.string(from: longest.startedAt)).")
+                    .font(Theme.body)
+                    .foregroundStyle(Theme.primaryText.opacity(0.8))
+            }
             HStack(spacing: 8) {
-                CapsuleButton(title: "Done for today", prominent: true, height: 28) { model.dismissDayWrap() }
+                CapsuleButton(title: "Done", prominent: true, height: 28) { model.dismissDayWrap() }
                 if wrap.focusSeconds > 0 {
                     CopySummaryButton()
-                    CapsuleButton(title: "See stats", height: 28) {
+                    CapsuleButton(title: "Stats", height: 28) {
                         model.dismissDayWrap()
                         model.selectedTab = .stats
                         model.setExpanded(true)
@@ -112,11 +121,12 @@ struct DayWrapView: View {
                 .minimumScaleFactor(0.7)
             Text(label)
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Theme.tertiaryText)
+                .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 7)
         .padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).fill(Color.white.opacity(0.06)))
     }
@@ -172,7 +182,7 @@ struct NudgeView: View {
         .glassSurface(
             cornerRadius: 18,
             tint: angry ? Theme.glassAngry : Theme.glassWarn,
-            border: (angry ? Theme.angry : Theme.warning).opacity(angry ? 0.8 : 0.45))
+            border: Theme.warning.opacity(angry ? 0.8 : 0.45))
         .modifier(ShakeEffect(shakes: CGFloat(model.angerPulse)))
         .animation(.easeInOut(duration: 0.5), value: model.angerPulse)
         .animation(Theme.quickSpring, value: angry)
@@ -183,6 +193,7 @@ struct NudgeView: View {
 struct RecapView: View {
     @EnvironmentObject var model: AppModel
     var recap: RoundRecap
+    private var _arrived = SwiftUICore.State(wrappedValue: false)
 
     var body: some View {
         let engine = model.engine
@@ -193,6 +204,9 @@ struct RecapView: View {
                     Image(systemName: recap.setComplete ? "trophy.fill" : "checkmark")
                         .font(Theme.title)
                         .foregroundStyle(Theme.focusGreen)
+                        .symbolEffect(.bounce, value: _arrived.wrappedValue)
+                        .onAppear { if recap.setComplete { _arrived.wrappedValue = true } }
+                        .transition(.scale.combined(with: .opacity))
                 }
                 .frame(width: 28, height: 28)
                 VStack(alignment: .leading, spacing: 3) {
@@ -217,21 +231,27 @@ struct RecapView: View {
             if let title = recap.taskTitle {
                 taskQuestion(title)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 if engine.phase.isBreak && engine.isIdle {
-                    CapsuleButton(title: "Start \(engine.phase.title.lowercased())", systemName: "cup.and.saucer.fill", prominent: true, height: 28) {
+                    CapsuleButton(title: "Start break", prominent: true, height: 28) {
                         model.startOrResume(); model.dismissRecap()
                     }
-                    CapsuleButton(title: "Skip break", height: 28) {
-                        model.skip(); model.startOrResume(); model.dismissRecap()
-                    }
-                } else if engine.phase.isBreak {
-                    CapsuleButton(title: "Nice", prominent: true, height: 28) { model.dismissRecap() }
-                    CapsuleButton(title: "Skip break", height: 28) { model.skip(); model.dismissRecap() }
                 } else {
-                    CapsuleButton(title: "Nice", prominent: true, height: 28) { model.dismissRecap() }
+                    CapsuleButton(title: "Close", prominent: true, height: 28) { model.dismissRecap() }
                 }
-                Spacer(minLength: 0)
+                if model.recovery?.natural == true {
+                    CapsuleButton(title: "+5 min focus", height: 28) { model.restoreRound() }
+                        .help("Continue this round for five more minutes (⌘R)")
+                }
+                if engine.phase.isBreak {
+                    CapsuleButton(title: "Skip break", height: 28) {
+                        guard model.phase.isBreak else { return }
+                        let wasIdle = model.engine.isIdle
+                        model.skipBreak()
+                        if wasIdle { model.startOrResume() }
+                        model.dismissRecap()
+                    }
+                }
             }
         }
         .padding(Theme.panelPadding)
@@ -268,9 +288,9 @@ struct RecapView: View {
         if let percent = recap.percent { parts.append("\(percent)% focused") }
         if let top = recap.topAppName { parts.append("mostly \(top)") }
         switch recap.callouts {
-        case 0: parts.append("never called out")
-        case 1: parts.append("called out once")
-        default: parts.append("called out \(recap.callouts)×")
+        case 0: parts.append("no nudges")
+        case 1: parts.append("1 nudge")
+        default: parts.append("\(recap.callouts) nudges")
         }
         return parts.joined(separator: " · ")
     }

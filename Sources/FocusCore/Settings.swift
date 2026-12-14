@@ -13,7 +13,7 @@ public enum DisplayMode: String, Codable, Sendable, CaseIterable, Identifiable {
 }
 
 public enum HotKeyPreset: String, Codable, Sendable, CaseIterable, Identifiable {
-    case optionSpace, controlOptionSpace, commandShiftF, controlOptionF, controlOptionH, controlOptionP, none
+    case optionSpace, controlOptionSpace, commandShiftF, controlOptionF, controlOptionH, controlOptionP, controlOptionB, controlOption5, controlOptionR, controlOptionM, controlOptionK, none
     public var id: String { rawValue }
     public var title: String {
         switch self {
@@ -23,6 +23,11 @@ public enum HotKeyPreset: String, Codable, Sendable, CaseIterable, Identifiable 
         case .controlOptionF: return "⌃⌥ F"
         case .controlOptionH: return "⌃⌥ H"
         case .controlOptionP: return "⌃⌥ P"
+        case .controlOptionB: return "⌃⌥ B"
+        case .controlOption5: return "⌃⌥ 5"
+        case .controlOptionR: return "⌃⌥ R"
+        case .controlOptionK: return "⌃⌥ K"
+        case .controlOptionM: return "⌃⌥ M"
         case .none: return "None"
         }
     }
@@ -43,6 +48,7 @@ public enum SoundChoice: String, Codable, Sendable, CaseIterable, Identifiable {
 /// Everything the user can configure. Decoding tolerates missing keys so new settings never wipe old files.
 public struct AppSettings: Codable, Equatable, Sendable {
     public var timer: TimerConfig = .default
+    public var comfort = ComfortSettings()
     public var soundsEnabled = true
     public var focusEndSound: SoundChoice = .glass
     public var breakEndSound: SoundChoice = .purr
@@ -51,6 +57,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var displayMode: DisplayMode = .floatingPill
     /// Global shortcut that hides or shows the floating pill.
     public var pillHotKey: HotKeyPreset = .controlOptionH
+    public var pauseHotKey: HotKeyPreset = .none
+    public var extendHotKey: HotKeyPreset = .none
+    public var breakHotKey: HotKeyPreset = .none
+    public var restoreHotKey: HotKeyPreset = .none
+    public var compactHotKey: HotKeyPreset = .none
+    public var presentHotKey: HotKeyPreset = .none
     public var pillHidden = false
     /// nil: the default spot, top center under the menu bar.
     public var pillCenter: PillPoint?
@@ -64,6 +76,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var strictMode = false
     /// Cover every screen with a break countdown while a break runs.
     public var fullscreenBreaks = true
+    public var breakSuggestions = true
+    public var eyeRests = false
+    public var lastMinuteReminder = true
+    public var calendarSuggestions = false
     public var idleThreshold: TimeInterval = 120
     public var rules: [CategoryRule] = CategoryRule.defaults
     /// Which built-in rule list `rules` already includes (0 for settings saved before versioning).
@@ -73,7 +89,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case timer, soundsEnabled, focusEndSound, breakEndSound, notificationsEnabled, hotKey, displayMode
+        case comfort, timer, soundsEnabled, focusEndSound, breakEndSound, notificationsEnabled, hotKey, displayMode
+        case breakSuggestions, eyeRests, lastMinuteReminder, calendarSuggestions
+        case pauseHotKey, extendHotKey, breakHotKey, restoreHotKey, presentHotKey, compactHotKey
         case pillHotKey, pillHidden, pillCenter
         case trackApps, trackBrowserDomains, distractionThreshold, nudgeOnDistraction, strictMode, fullscreenBreaks, idleThreshold, rules, defaultRulesVersion, friends
     }
@@ -81,6 +99,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppSettings()
+        comfort = (try? c.decodeIfPresent(ComfortSettings.self, forKey: .comfort)) ?? d.comfort
         timer = (try? c.decodeIfPresent(TimerConfig.self, forKey: .timer)) ?? d.timer
         soundsEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .soundsEnabled)) ?? d.soundsEnabled
         focusEndSound = (try? c.decodeIfPresent(SoundChoice.self, forKey: .focusEndSound)) ?? d.focusEndSound
@@ -89,6 +108,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
         hotKey = (try? c.decodeIfPresent(HotKeyPreset.self, forKey: .hotKey)) ?? d.hotKey
         displayMode = (try? c.decodeIfPresent(DisplayMode.self, forKey: .displayMode)) ?? d.displayMode
         pillHotKey = (try? c.decodeIfPresent(HotKeyPreset.self, forKey: .pillHotKey)) ?? d.pillHotKey
+        pauseHotKey = (try? c.decodeIfPresent(HotKeyPreset.self, forKey: .pauseHotKey)) ?? .none
+        extendHotKey = (try? c.decodeIfPresent(HotKeyPreset.self, forKey: .extendHotKey)) ?? .none
+        breakHotKey = (try? c.decodeIfPresent(HotKeyPreset.self, forKey: .breakHotKey)) ?? .none
+        restoreHotKey = (try? c.decodeIfPresent(HotKeyPreset.self, forKey: .restoreHotKey)) ?? .none
+        compactHotKey = (try? c.decodeIfPresent(HotKeyPreset.self, forKey: .compactHotKey)) ?? .none
+        presentHotKey = (try? c.decodeIfPresent(HotKeyPreset.self, forKey: .presentHotKey)) ?? .none
         pillHidden = (try? c.decodeIfPresent(Bool.self, forKey: .pillHidden)) ?? d.pillHidden
         pillCenter = try? c.decodeIfPresent(PillPoint.self, forKey: .pillCenter)
         trackApps = (try? c.decodeIfPresent(Bool.self, forKey: .trackApps)) ?? d.trackApps
@@ -97,6 +122,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
         nudgeOnDistraction = (try? c.decodeIfPresent(Bool.self, forKey: .nudgeOnDistraction)) ?? d.nudgeOnDistraction
         strictMode = (try? c.decodeIfPresent(Bool.self, forKey: .strictMode)) ?? d.strictMode
         fullscreenBreaks = (try? c.decodeIfPresent(Bool.self, forKey: .fullscreenBreaks)) ?? d.fullscreenBreaks
+        breakSuggestions = (try? c.decodeIfPresent(Bool.self, forKey: .breakSuggestions)) ?? d.breakSuggestions
+        eyeRests = (try? c.decodeIfPresent(Bool.self, forKey: .eyeRests)) ?? d.eyeRests
+        lastMinuteReminder = (try? c.decodeIfPresent(Bool.self, forKey: .lastMinuteReminder)) ?? d.lastMinuteReminder
+        calendarSuggestions = (try? c.decodeIfPresent(Bool.self, forKey: .calendarSuggestions)) ?? d.calendarSuggestions
         idleThreshold = (try? c.decodeIfPresent(TimeInterval.self, forKey: .idleThreshold)) ?? d.idleThreshold
         rules = (try? c.decodeIfPresent([CategoryRule].self, forKey: .rules)) ?? d.rules
         defaultRulesVersion = (try? c.decodeIfPresent(Int.self, forKey: .defaultRulesVersion)) ?? 0

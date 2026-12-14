@@ -24,6 +24,14 @@ struct TasksTabView: View {
                     .foregroundStyle(Theme.primaryText)
                     .focused($fieldFocused)
                     .onSubmit(addDraft)
+                    .task(id: model.focusNewTask) {
+                        guard model.focusNewTask else { return }
+                        // Wait until the new tab's field belongs to the panel.
+                        await Task.yield()
+                        guard !Task.isCancelled, model.isExpanded, model.selectedTab == .tasks else { return }
+                        fieldFocused = true
+                        model.focusNewTask = false
+                    }
                 if !draft.isEmpty {
                     Button(action: addDraft) {
                         Image(systemName: "return")

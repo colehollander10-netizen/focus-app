@@ -13,10 +13,7 @@ struct SessionTabView: View {
         let total = entries.reduce(0) { $0 + $1.seconds }
 
         if model.engine.isFresh {
-            EmptyStateView(
-                systemName: "play.circle",
-                title: "Start a round to begin",
-                message: "Your focus score and the apps you use show up here once you start focusing.")
+            DailyPlan()
         } else {
             sessionContent(today: today, entries: entries, total: total)
         }
@@ -25,16 +22,20 @@ struct SessionTabView: View {
     private func sessionContent(today: FocusBreakdown, entries: [UsageEntry], total: TimeInterval) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 0) {
-                FocusScoreHeader(breakdown: today, isAway: model.isAway)
-                    .padding(.horizontal, 2)
-                    .padding(.bottom, 8)
-                Rectangle().fill(Theme.hairline).frame(height: 0.5)
+                if model.settings.trackApps && (today.total > 0 || !entries.isEmpty) {
+                    FocusScoreHeader(breakdown: today, isAway: model.isAway)
+                        .padding(.horizontal, 2)
+                        .padding(.bottom, 8)
+                    Rectangle().fill(Theme.hairline).frame(height: 0.5)
+                }
 
                 if !model.settings.trackApps {
                     EmptyStateView(
                         systemName: "eye.slash",
                         title: "App tracking is off",
-                        message: "Turn it on in Settings to see where your focus time goes.")
+                        message: "The timer works without recording apps or sites.",
+                        action: ("Tracking settings…", { SettingsWindowController.shared.show(pane: .tracking) }))
+                        .padding(.bottom, 24)
                 } else if entries.isEmpty {
                     EmptyStateView(
                         systemName: "dot.radiowaves.left.and.right",
@@ -60,7 +61,7 @@ struct SessionTabView: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
 
-            if !model.deniedBrowsers.isEmpty && model.settings.trackBrowserDomains {
+            if model.settings.trackApps && !model.deniedBrowsers.isEmpty && model.settings.trackBrowserDomains {
                 AutomationHint(browsers: model.deniedBrowsers) { model.retryBrowserPermissions() }
             }
         }
@@ -266,10 +267,10 @@ struct EmptyStateView: View {
                 .padding(.bottom, 2)
             Text(title)
                 .font(Theme.bodyMedium)
-                .foregroundStyle(Theme.secondaryText)
+                .foregroundStyle(Theme.primaryText)
             Text(message)
-                .font(Theme.text(11))
-                .foregroundStyle(Theme.tertiaryText)
+                .font(Theme.text(12))
+                .foregroundStyle(.white.opacity(0.68))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 240)

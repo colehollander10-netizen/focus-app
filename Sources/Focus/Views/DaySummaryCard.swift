@@ -20,7 +20,7 @@ struct DaySummaryCard: View {
             HStack(spacing: 7) {
                 Image(systemName: "scope")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.tomato)
+                    .foregroundStyle(Theme.focusGreen)
                 Text("Focus")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.white)
@@ -136,7 +136,7 @@ enum DaySummaryImage {
 #endif
 
 #if canImport(AppKit)
-/// "Copy Image" with brief "Copied" feedback.
+/// "Copy image" with brief "Copied" feedback.
 struct CopySummaryButton: View {
     @EnvironmentObject var model: AppModel
     var height: CGFloat = 28
@@ -147,7 +147,7 @@ struct CopySummaryButton: View {
     init(height: CGFloat = 28) { self.height = height }
 
     var body: some View {
-        CapsuleButton(title: copied ? "Copied" : "Copy Image", systemName: copied ? "checkmark" : "photo", height: height) {
+        CapsuleButton(title: copied ? "Copied" : "Copy image", systemName: copied ? "checkmark" : "photo", height: height) {
             guard DaySummaryImage.copyToday(from: model) else { return }
             withAnimation(Theme.quickSpring) { copied = true }
             Task { @MainActor in

@@ -3,13 +3,16 @@ import AppKit
 import FocusCore
 import SwiftUI
 
-/// The menu bar item: a phase ring plus the countdown. Turns orange, then red and shakes, when you drift.
+/// The menu bar item: a phase ring plus the countdown. Highlights distractions in amber.
 struct MenuBarLabelView: View {
     @EnvironmentObject var model: AppModel
     var onSizeChange: @MainActor (CGSize) -> Void
 
     var body: some View {
-        content
+        Group {
+            if model.presenting { Image(systemName: "display").accessibilityLabel("Presentation Mode") }
+            else { content }
+        }
             .fixedSize()
             .background(
                 GeometryReader { geo in
@@ -21,19 +24,19 @@ struct MenuBarLabelView: View {
     }
 
     /// Idle: just the ring icon, like any menu bar extra. In a session: a dark capsule in the style of
-    /// the reference pill (ring · countdown · round dots) that turns orange, then red, when you drift.
+    /// the reference pill (ring · countdown · round dots) that turns amber when you drift.
     private var content: some View {
         let engine = model.engine
         let stage = model.nudgeStage
         let inSession = !engine.isFresh
         return HStack(spacing: 6) {
             MenuBarRing(
-                progress: inSession ? model.progress : 0,
-                color: stage >= .callout ? .white : ringColor(stage),
+                progress: model.showCompletion ? 1 : (inSession ? model.progress : 0),
+                color: model.showCompletion ? Theme.focusGreen : (stage >= .callout ? .white : ringColor(stage)),
                 // Idle: one crisp monochrome mark (full ring + center dot), like a system extra.
                 track: inSession ? Color.white.opacity(0.28) : Color.primary,
                 lineWidth: inSession ? 1.8 : 1.5,
-                symbol: symbol,
+                symbol: model.showCompletion ? "checkmark" : symbol,
                 symbolColor: inSession ? .white : .primary)
             if inSession {
                 Text(TimeText.clock(model.remaining))
@@ -71,8 +74,8 @@ struct MenuBarLabelView: View {
     private func capsuleColor(_ stage: NudgeStage) -> Color {
         switch stage {
         case .none, .drifting: return Color(white: 0.16).opacity(0.92)
-        case .callout: return Theme.warning
-        case .angry: return Theme.angry
+        case .callout: return Color(red: 0.37, green: 0.27, blue: 0.16)
+        case .angry: return Color(red: 0.47, green: 0.32, blue: 0.14)
         }
     }
 
@@ -89,7 +92,7 @@ struct MenuBarLabelView: View {
     }
 
     private func ringColor(_ stage: NudgeStage) -> Color {
-        stage == .drifting ? Theme.warning : Theme.accent(for: model.engine.phase)
+        stage == .drifting ? Theme.warning : model.accent
     }
 
 }

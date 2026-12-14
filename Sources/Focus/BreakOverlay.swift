@@ -19,11 +19,14 @@ final class BreakOverlayController {
     init(model: AppModel) {
         self.model = model
         // Waits while the round recap is up, so its Done / Keep going question isn't hidden behind the overlay.
-        Publishers.CombineLatest3(model.$engine, model.$settings.map(\.fullscreenBreaks).removeDuplicates(),
-                                  model.$recap.map { $0 != nil }.removeDuplicates())
-            .map { engine, enabled, recapShowing -> Date? in
-                enabled && !recapShowing && engine.phase != .focus && engine.isRunning ? engine.phaseStartedAt : nil
+        Publishers.CombineLatest4(model.$engine, model.$settings.map(\.fullscreenBreaks).removeDuplicates(),
+                                  model.$recap.map { $0 != nil }.removeDuplicates(), model.$eyeRestUntil)
+            .map { engine, enabled, recapShowing, rest -> Date? in
+                if engine.phase == .focus { return engine.isRunning ? rest : nil }
+                return enabled && !recapShowing && engine.phase != .focus && engine.isRunning ? engine.phaseStartedAt : nil
             }
+            .combineLatest(model.$quiet)
+            .map { start, quiet in quiet ? nil : start }
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] start in self?.breakChanged(start) }
@@ -105,6 +108,7 @@ final class BreakOverlayController {
     }
 
     private func hideForThisBreak() {
+        if model.eyeRestUntil != nil { model.skipEyeRest() }
         hiddenBreak = currentBreak
         hide()
     }
@@ -135,6 +139,8 @@ private struct BreakOverlayView: View {
     var onHide: () -> Void
 
     private static let prompts = [
+        "Let your shoulders drop.",
+        "Look out the window for a moment.",
         "Stand up and stretch.",
         "Look at something far away.",
         "Get a glass of water.",
@@ -143,8 +149,27 @@ private struct BreakOverlayView: View {
     ]
 
     var body: some View {
+        if let end = model.eyeRestUntil {
+            VStack(spacing: 16) {
+                Image(systemName: "eye").font(.system(size: 34)).foregroundStyle(Theme.breakBlue)
+                Text("Look at something far away").font(.title2)
+                Text(TimeText.clock(min(20, end.timeIntervalSince(model.now))))
+                    .font(.system(size: 80, weight: .medium, design: .rounded).monospacedDigit())
+                Text("Your focus timer is still running.").foregroundStyle(Theme.secondaryText)
+                CapsuleButton(title: "Skip eye rest", height: 34, action: onHide)
+                    .keyboardShortcut(.cancelAction)
+            }
+            .foregroundStyle(Theme.primaryText)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black.opacity(0.58))
+        } else if model.phase.isBreak {
+            breakContent
+        }
+    }
+
+    private var breakContent: some View {
         let isLong = model.phase == .longBreak
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             HStack(spacing: 7) {
                 Circle().fill(model.accent).frame(width: 8, height: 8)
                 Text(isLong ? "Long break" : "Short break")
@@ -157,27 +182,60 @@ private struct BreakOverlayView: View {
                 .contentTransition(.numericText(countsDown: true))
                 .animation(.snappy(duration: 0.3), value: TimeText.displaySeconds(model.remaining))
                 .padding(.top, 6)
-            Text(isLong ? "Set complete. Step away from the screen." : prompt)
-                .font(Theme.text(20, .medium))
-                .foregroundStyle(Theme.secondaryText)
+            if model.settings.breakSuggestions {
+                Text(prompt)
+                    .font(Theme.text(20, .medium))
+                    .foregroundStyle(Theme.primaryText.opacity(0.8))
+            }
             Text(nextLine)
                 .font(Theme.text(14))
-                .foregroundStyle(Theme.tertiaryText)
+                .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
                 .padding(.top, 10)
             HStack(spacing: 10) {
-                CapsuleButton(title: "Skip Break", systemName: "forward.end.fill", height: 34) { model.skipBreak() }
-                CapsuleButton(title: "Hide", height: 34, action: onHide)
+                if let saved = model.recovery {
+                    CapsuleButton(title: saved.natural ? "5 more minutes of focus" : "Undo break",
+                                  systemName: "arrow.uturn.backward", height: 34) { model.restoreRound() }
+                        .keyboardShortcut("r", modifiers: .command)
+                        .help("Return to focus (⌘R)")
+                }
+                CapsuleButton(title: "Skip break", systemName: "forward.end.fill", height: 34) { model.skipBreak() }
+                Button("Hide", action: onHide)
+                    .buttonStyle(.plain)
+                    .font(Theme.title)
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(.horizontal, 10)
+                    .frame(height: 34)
+                    .hoverHighlight(cornerRadius: 17)
             }
             .padding(.top, 34)
-            Text("Esc hides this for the rest of the break")
-                .font(Theme.caption)
-                .foregroundStyle(Theme.tertiaryText)
+            Text("Press Esc to hide this break")
+                .font(Theme.body)
+                .foregroundStyle(Theme.secondaryText)
                 .padding(.top, 10)
         }
         .frame(maxWidth: 640)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.opacity(0.35))
+        .background {
+            switch model.settings.comfort.scene {
+            case .desktop:
+                Color.black.opacity(0.35)
+            case .twilight:
+                LinearGradient(colors: [Color(red: 0.06, green: 0.1, blue: 0.21), Color(red: 0.23, green: 0.2, blue: 0.4),
+                                        Color(red: 0.16, green: 0.31, blue: 0.4)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            case .sunrise:
+                LinearGradient(colors: [Color(red: 0.19, green: 0.15, blue: 0.29), Color(red: 0.38, green: 0.22, blue: 0.29),
+                                        Color(red: 0.69, green: 0.39, blue: 0.28)], startPoint: .top, endPoint: .bottomTrailing)
+            case .photo:
+                if let photo = model.breakPhoto {
+                    GeometryReader { frame in
+                        Image(nsImage: photo).resizable().scaledToFill()
+                            .frame(width: frame.size.width, height: frame.size.height).clipped()
+                            .overlay(Color.black.opacity(0.55))
+                    }
+                } else { Color.black.opacity(0.35) }
+            }
+        }
     }
 
     /// Same prompt for the whole break, a different one next break.

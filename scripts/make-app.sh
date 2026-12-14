@@ -69,6 +69,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
       <key>CFBundleURLSchemes</key><array><string>focus</string></array>
     </dict>
   </array>
+  <key>NSFocusStatusUsageDescription</key><string>Silence reminders, overlays and audio while your Mac shares that Focus is active.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>Focus checks when your next calendar event starts to offer a round that ends then. Event details stay on this Mac.</string>
   <key>NSAppleEventsUsageDescription</key><string>Focus reads the active tab's address in your browser to show which sites you used during focus rounds. Only the domain is stored, on this Mac.</string>
 </dict>
 </plist>

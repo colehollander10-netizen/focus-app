@@ -52,15 +52,17 @@ final class SettingsNavigation: ObservableObject {
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, tracking, apps, friends, data
+    case general, shortcuts, tracking, apps, friends, history, data
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .general: return "General"
+        case .shortcuts: return "Shortcuts"
         case .tracking: return "Tracking"
         case .apps: return "Apps & Sites"
         case .friends: return "Friends"
+        case .history: return "History"
         case .data: return "Data"
         }
     }
@@ -68,9 +70,11 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .general: return "slider.horizontal.3"
+        case .shortcuts: return "keyboard"
         case .tracking: return "eye"
         case .apps: return "square.grid.2x2"
         case .friends: return "person.2"
+        case .history: return "clock.arrow.circlepath"
         case .data: return "externaldrive"
         }
     }
@@ -93,13 +97,14 @@ struct SettingsView: View {
                     Group {
                         switch page {
                         case .general: GeneralSettings()
+                        case .shortcuts: ShortcutSettings()
                         case .tracking: TrackingSettings()
                         case .apps: CategorySettings()
                         case .friends: FriendsSettingsPage()
+                        case .history: HistorySettings()
                         case .data: DataSettings()
                         }
                     }
-                    .id(page)
                     .transition(.opacity)
                 }
                 .padding(.horizontal, 32)
@@ -107,6 +112,7 @@ struct SettingsView: View {
                 .padding(.bottom, 32)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .id(page)
         }
         .frame(width: SettingsMetrics.width, height: SettingsMetrics.height)
         .background(SettingsBackground())
@@ -199,7 +205,7 @@ struct SettingsSection<Content: View>: View {
                 Text(title.uppercased())
                     .font(Theme.text(11, .semibold))
                     .kerning(0.6)
-                    .foregroundStyle(Theme.tertiaryText)
+                    .foregroundStyle(Theme.secondaryText)
                     .padding(.horizontal, 4)
             }
             VStack(spacing: 0) { content }
@@ -208,7 +214,7 @@ struct SettingsSection<Content: View>: View {
             if let footer {
                 Text(footer)
                     .font(Theme.text(11.5))
-                    .foregroundStyle(Theme.tertiaryText)
+                    .foregroundStyle(Theme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4)
             }
@@ -438,12 +444,25 @@ struct GeneralSettings: View {
                 SettingsRow(title: "Rounds before a long break") {
                     ValueStepper(value: $model.settings.timer.roundsPerSet, range: 1...12) { "\($0)" }
                 }
+                SettingsRow(title: "Daily plan", detail: "Shown in the morning. Your timer still follows the usual rounds.") {
+                    ValueStepper(value: Binding(get: { model.settings.comfort.plannedRounds ?? 0 },
+                                                set: { model.settings.comfort.plannedRounds = $0 == 0 ? nil : $0 }),
+                                 range: 0...24) { $0 == 0 ? "One set" : "\($0) \($0 == 1 ? "round" : "rounds")" }
+                }
                 ToggleRow(title: "Start breaks automatically", isOn: $model.settings.timer.autoStartBreaks)
                 ToggleRow(
                     title: "Full-screen breaks",
                     detail: "Cover the screen with the break countdown. Press Esc to hide it.",
                     isOn: $model.settings.fullscreenBreaks)
                 ToggleRow(title: "Start the next round automatically", isOn: $model.settings.timer.autoStartFocus, divider: false)
+            }
+
+            SettingsSection(title: "Reminders") {
+                ToggleRow(title: "One minute left", detail: "Offer more time or an early break.", isOn: $model.settings.lastMinuteReminder)
+                ToggleRow(title: "Break suggestions", detail: "Show a quiet suggestion during full-screen breaks.", isOn: $model.settings.breakSuggestions)
+                ToggleRow(title: "Eye rests", detail: "After 20 minutes of focus, dim the screen for 20 seconds. Esc skips it. The timer keeps running.", isOn: $model.settings.eyeRests)
+                ToggleRow(title: "Focus until my next meeting", detail: model.calendarHint,
+                          isOn: Binding(get: { model.settings.calendarSuggestions }, set: { model.setCalendarSuggestions($0) }), divider: false)
             }
 
             SettingsSection(title: "Alerts") {
@@ -455,27 +474,15 @@ struct GeneralSettings: View {
                 }
             }
 
+            ComfortSettingsView()
+
             SettingsSection(title: "Appearance") {
                 SettingsRow(title: "Show Focus in") {
                     CapsuleSegmented(options: DisplayMode.allCases, selection: $model.settings.displayMode) { $0.title }
                 }
-                SettingsRow(title: "Open Focus", detail: "Shortcut from anywhere.",
-                            divider: HotKeyCenter.shared.registrationFailed(.panel) || model.settings.displayMode == .floatingPill) {
-                    CapsuleMenu(options: HotKeyPreset.allCases, selection: $model.settings.hotKey) { $0.title }
-                }
-                if HotKeyCenter.shared.registrationFailed(.panel) {
-                    WarningNote(text: "Another app already uses that shortcut. Pick a different one.")
-                }
-                if model.settings.displayMode == .floatingPill {
-                    SettingsRow(title: "Hide or show the pill",
-                                detail: "Drag the pill to move it. Right-click it to reset its spot.",
-                                divider: HotKeyCenter.shared.registrationFailed(.pill)) {
-                        CapsuleMenu(options: HotKeyPreset.allCases, selection: $model.settings.pillHotKey) { $0.title }
-                    }
-                    if HotKeyCenter.shared.registrationFailed(.pill) {
-                        WarningNote(text: model.settings.pillHotKey == model.settings.hotKey
-                                    ? "That's already the Open Focus shortcut. Pick a different one."
-                                    : "Another app already uses that shortcut. Pick a different one.")
+                SettingsRow(title: "Keyboard shortcuts", divider: false) {
+                    CapsuleButton(title: "Customize…", systemName: "keyboard", height: 28) {
+                        SettingsNavigation.shared.page = .shortcuts
                     }
                 }
             }
@@ -560,7 +567,7 @@ struct TrackingSettings: View {
 
             SettingsSection(
                 title: "Distractions",
-                footer: "The timer turns orange as soon as you open a distracting app or site. After the delay a callout drops down. At three times the delay it turns red and shakes."
+                footer: "The timer turns amber as soon as you open a distracting app or site. After the delay a callout drops down. At three times the delay it shakes."
             ) {
                 SettingsRow(title: "Call me out after") {
                     ValueStepper(value: seconds($model.settings.distractionThreshold), range: 5...300, step: 5) { "\($0)s" }
@@ -818,16 +825,10 @@ struct DataSettings: View {
                     CapsuleButton(title: "Restore", height: 28) { model.settings.rules = CategoryRule.defaults }
                 }
                 SettingsRow(title: "History", detail: "Delete every saved round. This can't be undone.", divider: false) {
-                    CapsuleButton(title: "Delete…", tint: Theme.angry, height: 28) { confirmDelete = true }
+                    CapsuleButton(title: "Delete…", tint: Theme.destructive, height: 28) { confirmDelete = true }
                 }
             }
 
-            SettingsSection(title: "Shortcuts") {
-                shortcut("Pause or resume", "Space")
-                shortcut("Close the panel", "Esc")
-                shortcut("Switch tabs", "1 – 4")
-                shortcut("Settings", "⌘ ,", divider: false)
-            }
         }
         .confirmationDialog("Delete all focus history?", isPresented: _confirmDelete.binding) {
             Button("Delete History", role: .destructive) { model.deleteHistory() }
@@ -836,11 +837,59 @@ struct DataSettings: View {
         }
     }
 
+}
+
+struct ShortcutSettings: View {
+    @EnvironmentObject var model: AppModel
+    @ObservedObject private var hotKeys = HotKeyCenter.shared
+
+    var body: some View {
+        let bindings = HotKeyCenter.Slot.bindings(model.settings)
+        let assigned = HotKeyCenter.Slot.allCases.map { model.settings[keyPath: $0.key] }
+        let slots = HotKeyCenter.Slot.allCases.filter { bindings[$0] != nil }
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsSection(title: "From any app", footer: "Choose None to turn a shortcut off. Each combination can control one action.") {
+                ForEach(slots, id: \.rawValue) { slot in
+                    if let selected = bindings[slot] {
+                        let choices = HotKeyPreset.allCases.filter {
+                            $0 == .none || $0 == selected || !assigned.contains($0)
+                        }
+                        SettingsRow(title: slot.title, divider: slot != slots.last) {
+                            CapsuleMenu(options: choices, selection: Binding(
+                                get: { model.settings[keyPath: slot.key] },
+                                set: { model.settings[keyPath: slot.key] = $0 }
+                            )) { $0.title }
+                        }
+                        if hotKeys.registrationFailed(slot) {
+                            WarningNote(text: "This shortcut is unavailable. Choose another combination.")
+                        }
+                    }
+                }
+            }
+            SettingsSection(title: "With the panel open", footer: "Space and numbers work normally while typing. On a full-screen break, Esc hides the overlay and ⌘R returns to focus while the option is visible.") {
+                shortcut("Start, pause or resume", "Space  /  ⌘↩")
+                shortcut("Add 5 minutes of focus", "⌘+")
+                shortcut("Break now", "⌘B")
+                shortcut("Edit remaining time", "⌘T")
+                shortcut("Undo stop or return to focus", "⌘R")
+                if model.settings.displayMode == .floatingPill {
+                    shortcut("Toggle compact pill", "⌘K")
+                }
+                shortcut("New task", "⌘N")
+                shortcut("Switch tabs", "1–4  /  ⌘1–4")
+                shortcut("Open history", "⌘5")
+                shortcut("Settings", "⌘,")
+                shortcut("Keyboard shortcuts", "⌘/")
+                shortcut("Close panel", "Esc", divider: false)
+            }
+        }
+    }
+
     private func shortcut(_ title: String, _ keys: String, divider: Bool = true) -> some View {
         SettingsRow(title: title, divider: divider) {
             Text(keys)
-                .font(Theme.text(11.5, .semibold).monospacedDigit())
-                .foregroundStyle(Theme.secondaryText)
+                .font(Theme.text(12, .semibold).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.86))
                 .padding(.horizontal, 8)
                 .frame(height: 22)
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.fill))

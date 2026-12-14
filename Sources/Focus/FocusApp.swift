@@ -64,13 +64,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let keys = HotKeyCenter.shared
         keys.onPress(.panel) { [weak self] in self?.menuBar?.togglePanelFromHotKey() }
         keys.onPress(.pill) { model.togglePillHidden() }
-        keys.register(model.settings.hotKey, for: .panel)
-        keys.register(model.settings.pillHotKey, for: .pill)
+        keys.onPress(.pause) { model.toggleTimerFromKeyboard() }
+        keys.onPress(.extend) { model.extendFocus() }
+        keys.onPress(.takeBreak) { model.takeBreakNow() }
+        keys.onPress(.restore) { model.restoreRound() }
+        keys.onPress(.compact) { model.toggleCompactPill() }
+        keys.onPress(.presentation) { model.manualPresentation.toggle() }
         hotKeyObservers = [
-            model.$settings.map(\.hotKey).removeDuplicates().dropFirst()
-                .sink { keys.register($0, for: .panel) },
-            model.$settings.map(\.pillHotKey).removeDuplicates().dropFirst()
-                .sink { keys.register($0, for: .pill) },
+            model.$settings.map(HotKeyCenter.Slot.bindings).removeDuplicates()
+                .sink { keys.apply($0) }
         ]
     }
 

@@ -91,23 +91,8 @@ struct PillView: View {
         .onHover { inside in
             withAnimation(Theme.quickSpring) { model.pillHovered = inside }
         }
-        .overlay(alignment: model.stageLayout.panelAbove ? .bottom : .top) {
-            if model.pillHovered && !model.isExpanded && !model.presenting {
-                VStack(spacing: 3) {
-                    if let task = model.tasks.focusTitle {
-                        Text(task).font(Theme.bodyMedium).lineLimit(1)
-                    }
-                    Text(model.nextTransitionText).font(Theme.captionMedium).foregroundStyle(.white.opacity(0.8))
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .frame(maxWidth: 236)
-                .glassSurface(cornerRadius: 14, palette: model.settings.comfort.palette)
-                .offset(y: model.stageLayout.panelAbove ? -48 : 48)
-                .allowsHitTesting(false)
-                .transition(.opacity)
-            }
-        }
+        // A SwiftUI overlay still makes those pixels part of the window's mouse region.
+        .help([model.tasks.focusTitle, model.nextTransitionText].compactMap { $0 }.joined(separator: "\n"))
         .onTapGesture { model.toggleExpanded() }
         // Drag anywhere on the pill to move it. The controller moves the window and saves the spot.
         .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .global)

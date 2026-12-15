@@ -101,8 +101,19 @@ final class MenuBarController: NSObject {
 
         Publishers.CombineLatest4(model.$nudgeStage, model.$recap, model.$dayWrap, model.$reminder)
             .map { stage, recap, wrap, reminder in stage >= .callout || recap != nil || wrap != nil || reminder != nil }
-            .removeDuplicates()
-            .sink { [weak self] show in self?.nudgeChanged(show) }
+            .combineLatest(model.$isExpanded, model.$presenting)
+            .removeDuplicates { $0 == $1 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] show, expanded, presenting in
+                guard let self else { return }
+                // Both windows use the same space. Restore a pending card when the panel closes.
+                if expanded || presenting {
+                    self.nudgeHideTask?.cancel()
+                    self.nudgePanel.orderOut(nil)
+                } else {
+                    self.nudgeChanged(show)
+                }
+            }
             .store(in: &cancellables)
 
         NotificationCenter.default.addObserver(
@@ -324,6 +335,9 @@ final class MenuBarController: NSObject {
         } else {
             settleCollapsed()
         }
+        if nudgePanel.isVisible {
+            nudgePanel.setFrame(calloutFrame(for: nudgeSize), display: true)
+        }
     }
 
     // MARK: - Floating pill placement
@@ -476,7 +490,8 @@ final class MenuBarController: NSObject {
     // MARK: - Distraction callout and round recap
 
     private func setUpNudgePanel() {
-        nudgePanel.level = .statusBar
+        // The pill window comes forward again as it collapses. Keep pending cards clickable above it.
+        nudgePanel.level = NSWindow.Level(rawValue: stage.level.rawValue + 1)
         let root = NudgeRootView(onSizeChange: { [weak self] size in
             guard let self, size.width > 1, size.height > 1 else { return }
             self.nudgeSize = size

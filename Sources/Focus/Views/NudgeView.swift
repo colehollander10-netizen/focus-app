@@ -15,10 +15,10 @@ struct NudgeRootView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             } else if let recap = model.recap {
                 RecapView(recap: recap)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(.identity)
             } else if let wrap = model.dayWrap {
                 DayWrapView(wrap: wrap)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(.identity)
             } else if let reminder = model.reminder {
                 ReminderCard(reminder: reminder)
                     .transition(.move(edge: .top).combined(with: .opacity))

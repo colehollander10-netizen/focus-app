@@ -50,6 +50,7 @@ final class MenuBarController: NSObject {
     private let model: AppModel
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let stage = FloatingPanel()
+    private let stageHost = FirstMouseHostingView(rootView: AnyView(EmptyView()))
     private let nudgePanel = FloatingPanel()
     private var nudgeSize = CGSize(width: 380, height: 120)
     private var cancellables = Set<AnyCancellable>()
@@ -256,10 +257,25 @@ final class MenuBarController: NSObject {
 
     private func setUpStage() {
         stage.level = .statusBar
-        let host = FirstMouseHostingView(rootView: AnyView(StageView().environmentObject(model)))
-        host.sizingOptions = []
-        host.autoresizingMask = [.width, .height]
-        stage.contentView = host
+        stageHost.rootView = AnyView(StageView(onPillResize: { [weak self] in
+            DispatchQueue.main.async { [weak self] in self?.refreshStage() }
+        }).environmentObject(model))
+        stageHost.sizingOptions = []
+        let viewport = NSView(frame: stage.contentView!.bounds)
+        viewport.clipsToBounds = true
+        viewport.addSubview(stageHost)
+        stage.contentView = viewport
+    }
+
+    /// Keep the SwiftUI layout stable. Only the visible part should own screen space
+    /// because even transparent parts of a glass window can intercept other apps' clicks.
+    private func placeStage(expanded: Bool) {
+        let pill = pillMode ? pillRect() : nil
+        let full = pill.map(pillStageFrame(for:)) ?? menuStageFrame()
+        let frame = expanded ? full : (pill ?? full)
+        stage.setFrame(frame, display: false)
+        stageHost.frame = full.offsetBy(dx: -frame.minX, dy: -frame.minY)
+        stage.displayIfNeeded()
     }
 
     func togglePanelFromHotKey() {
@@ -274,22 +290,12 @@ final class MenuBarController: NSObject {
         return CGSize(width: ceil(size.width), height: ceil(size.height))
     }
 
-    /// Pill mode: hangs from the top center of the screen. Menu bar mode: hangs from the menu bar item.
-    private func stageFrame(expanded: Bool) -> NSRect {
-        if pillMode { return pillStageFrame() }
-        let size = stageSize(expanded: expanded)
-        let screen = NSScreen.screens.first ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? .zero
-        let midX: CGFloat
-        let top: CGFloat
-        if pillMode {
-            midX = screen?.frame.midX ?? 0
-            top = visible.maxY
-        } else {
-            let anchor = statusItemRect
-            midX = anchor.midX
-            top = min(anchor.minY, visible.maxY)
-        }
+    private func menuStageFrame() -> NSRect {
+        let size = stageSize(expanded: true)
+        let visible = (NSScreen.screens.first ?? NSScreen.main)?.visibleFrame ?? .zero
+        let anchor = statusItemRect
+        let midX = anchor.midX
+        let top = min(anchor.minY, visible.maxY)
         var x = midX - size.width / 2
         x = min(max(x, visible.minX), visible.maxX - size.width)
         return NSRect(x: round(x), y: round(top - size.height), width: size.width, height: size.height)
@@ -301,7 +307,7 @@ final class MenuBarController: NSObject {
         collapseTask?.cancel()
         if expanded {
             // Grow first, then let SwiftUI animate the panel into the space.
-            stage.setFrame(stageFrame(expanded: true), display: true)
+            placeStage(expanded: true)
             stage.orderFrontRegardless()
             // Opened by click or hotkey: take keyboard focus so Space / Esc work immediately.
             if model.panelTakesFocus { stage.makeKey() }
@@ -320,7 +326,7 @@ final class MenuBarController: NSObject {
     private func settleCollapsed() {
         guard dragStart == nil else { return }
         if pillMode && !model.settings.pillHidden && !model.presenting {
-            stage.setFrame(pillStageFrame(), display: true)
+            placeStage(expanded: false)
             stage.orderFrontRegardless()
         } else {
             stage.orderOut(nil)
@@ -331,7 +337,7 @@ final class MenuBarController: NSObject {
     private func refreshStage() {
         guard dragStart == nil else { return }
         if model.isExpanded {
-            stage.setFrame(stageFrame(expanded: true), display: true)
+            placeStage(expanded: true)
         } else {
             settleCollapsed()
         }
@@ -342,11 +348,7 @@ final class MenuBarController: NSObject {
 
     // MARK: - Floating pill placement
 
-    /// In pill mode the stage window keeps one size, open or closed. A resize re-lays out the content,
-    /// and SwiftUI animates that as the pill sliding. The empty part of the window is transparent,
-    /// so clicks there reach the app below.
-    private func pillStageFrame() -> NSRect {
-        let pill = pillRect()
+    private func pillStageFrame(for pill: NSRect) -> NSRect {
         let layout = stageLayout(for: pill)
         if model.stageLayout != layout { model.stageLayout = layout }
         let size = stageSize(expanded: true)
@@ -459,7 +461,7 @@ final class MenuBarController: NSObject {
     private func displayModeChanged(_ mode: DisplayMode) {
         statusItem.isVisible = model.presenting || mode == .menuBar
         if model.isExpanded {
-            stage.setFrame(stageFrame(expanded: true), display: true)
+            placeStage(expanded: true)
         } else {
             settleCollapsed()
         }
@@ -665,6 +667,7 @@ struct StageView: View {
     @EnvironmentObject var model: AppModel
     /// Set when measuring the open/closed size off screen.
     var expandedOverride: Bool? = nil
+    var onPillResize: (() -> Void)?
     @Namespace private var glass
 
     static let topPadding: CGFloat = 6
@@ -679,6 +682,9 @@ struct StageView: View {
                 if open && layout.panelAbove { panel(pillMode: pillMode, anchor: .bottom) }
                 if showPill {
                     PillView().glassID("pill", in: glass)
+                        .onGeometryChange(for: CGSize.self, of: { $0.size }) { _ in
+                            onPillResize?()
+                        }
                 }
                 if open && !layout.panelAbove { panel(pillMode: pillMode, anchor: .top) }
             }

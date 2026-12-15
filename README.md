@@ -51,8 +51,25 @@ login, comes back on its own if something kills it, and your round picks up wher
 pill's right-click menu to stop it. To remove the agent: `launchctl bootout gui/$(id -u)/com.colehollander.focus`
 and delete the plist.
 
-**Update later:** in the `focus-app` folder, run `git pull && bash scripts/make-app.sh`. Your history,
-tasks and settings stay where they are.
+### Updates
+
+If you installed Focus before version 1.1.0, run this once from your `focus-app` folder when your timer is idle.
+
+```bash
+git pull --ff-only && bash scripts/make-app.sh
+```
+
+Starting with 1.1.0, Focus checks GitHub Releases for updates and downloads them automatically.
+[Sparkle](https://sparkle-project.org/) verifies the release feed and the download with the public key
+built into Focus. Focus waits for a reset timer and closed panels before it restarts. If you quit
+Focus yourself, Sparkle can install a pending update then. Your settings, history and tasks stay on your Mac.
+
+Use **Settings → General → Updates** to turn off automatic updates or check manually. Updates replace
+the installed app, leaving your source checkout alone. Turn them off if you run a customized build.
+These releases have no Apple Developer ID or notarization. macOS may ask for permissions again or
+block a downloaded copy. Use the source build above for the first install or to recover a blocked update.
+
+See [Publishing Focus updates](docs/releases.md) for the release process.
 
 ## Using it
 

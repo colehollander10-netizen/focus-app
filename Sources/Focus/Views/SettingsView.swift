@@ -475,6 +475,7 @@ struct GeneralSettings: View {
             }
 
             ComfortSettingsView()
+            if let updater = Updates.shared.updater { UpdateSettings(updater: updater) }
 
             SettingsSection(title: "Appearance") {
                 SettingsRow(title: "Show Focus in") {

@@ -11,11 +11,14 @@ let package = Package(
         .executable(name: "Focus", targets: ["Focus"]),
         .library(name: "FocusCore", targets: ["FocusCore"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.0")
+    ],
     targets: [
         .target(name: "FocusCore"),
         .executableTarget(
             name: "Focus",
-            dependencies: ["FocusCore"]
+            dependencies: ["FocusCore", .product(name: "Sparkle", package: "Sparkle", condition: .when(platforms: [.macOS]))]
         ),
         .testTarget(name: "FocusCoreTests", dependencies: ["FocusCore"]),
     ]

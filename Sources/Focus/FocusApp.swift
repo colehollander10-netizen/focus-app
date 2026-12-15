@@ -58,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let model = AppModel.shared
         model.bootstrap()
+        Updates.shared.start()
         menuBar = MenuBarController(model: model)
         breakOverlay = BreakOverlayController(model: model)
 

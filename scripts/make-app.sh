@@ -28,16 +28,25 @@ if (( SWIFT_MAJOR < 6 || (SWIFT_MAJOR == 6 && SWIFT_MINOR < 2) )); then
 fi
 
 echo "▸ Building ($APP_NAME, release)…"
-swift build -c release --product "$APP_NAME"
-BIN_DIR="$(swift build -c release --show-bin-path)"
+opts=(-c release)
+if [[ "${UNIVERSAL:-0}" == 1 ]]; then opts+=(--arch arm64 --arch x86_64); fi
+swift build "${opts[@]}" --product "$APP_NAME" -Xlinker -rpath -Xlinker '@executable_path/../Frameworks'
+BIN_DIR="$(swift build "${opts[@]}" --show-bin-path)"
 
-VERSION="1.0"
-BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+VERSION="$(cat Resources/Version.txt)"
+[[ "$VERSION" =~ ^[1-9][0-9]*\.[0-9]{1,2}\.[0-9]{1,2}$ ]] || exit 1
+BUILD_NUMBER="$(awk -F. '{print $1*10000 + $2*100 + $3}' Resources/Version.txt)"
+PUBLIC_KEY="$(cat Resources/SparklePublicKey.txt)"
+[[ "$PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] || exit 1
 
 echo "▸ Assembling ${APP}…"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/$APP_NAME" "$APP/Contents/MacOS/$APP_NAME"
+mkdir -p "$APP/Contents/Frameworks"
+SPARKLE=".build/artifacts/sparkle/Sparkle"
+ditto "$SPARKLE/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+cp "$SPARKLE/LICENSE" "$APP/Contents/Resources/Sparkle-LICENSE"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Copy any SwiftPM resource bundles (none today, but harmless).
 find "$BIN_DIR" -maxdepth 1 -name "*.bundle" -exec cp -R {} "$APP/Contents/Resources/" \; 2>/dev/null || true
@@ -58,6 +67,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>SUFeedURL</key><string>https://github.com/colehollander10-netizen/focus-app/releases/latest/download/appcast.xml</string>
+  <key>SUPublicEDKey</key><string>$PUBLIC_KEY</string>
+  <key>SURequireFeedBundleIdentifier</key><true/>
+  <key>SURequireSignedFeed</key><true/>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUAutomaticallyUpdate</key><true/>
   <key>LSUIElement</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>

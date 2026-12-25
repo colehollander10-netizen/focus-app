@@ -129,7 +129,8 @@ final class FriendsClient: ObservableObject {
 
     /// Called every tick. Syncs on the interval, or right away when the activity changes.
     /// After a failure it waits for the retry time regardless of changes: 20s, then a minute after three in a row.
-    func tick(settings: FriendsSettings, status: FriendStatus, now: Date) {
+    /// `status` is costly to build, so it's called only when a sync is due.
+    func tick(settings: FriendsSettings, activity: FriendActivity, now: Date, status: () -> FriendStatus) {
         guard settings.isReady, let room = settings.roomKey else {
             if connection != .off {
                 generation += 1
@@ -143,9 +144,9 @@ final class FriendsClient: ObservableObject {
         lastSettings = settings
         guard !inFlight else { return }
         if connection == .off { connection = .connecting }
-        let changed = failures == 0 && lastSentStatus?.activity != status.activity
+        let changed = failures == 0 && lastSentStatus?.activity != activity
         guard changed || now >= nextSyncAt else { return }
-        sync(settings: settings, room: room, status: status, now: now)
+        sync(settings: settings, room: room, status: status(), now: now)
     }
 
     /// Leaves the group on the relay (best effort) and forgets this Mac's membership in it.

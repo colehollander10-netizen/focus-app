@@ -900,11 +900,12 @@ final class AppModel: NSObject, ObservableObject {
             } else {
                 recovery = nil
             }
-        }
-        let events = engine.tick(at: now)
-        if !events.isEmpty {
-            handle(events, now: now)
-            commit(now)
+            // Only touch the engine when a phase is due: any mutating call publishes, even one that changes nothing.
+            let events = engine.tick(at: now)
+            if !events.isEmpty {
+                handle(events, now: now)
+                commit(now)
+            }
         }
         if now.timeIntervalSince(lastSampleAt) >= 0.95 {
             lastSampleAt = now
@@ -914,20 +915,21 @@ final class AppModel: NSObject, ObservableObject {
         if engine.isRunning && now.timeIntervalSince(lastSnapshotAt) > 15 {
             saveSnapshot()
         }
-        friends.tick(settings: settings.friends, status: friendStatus(at: now), now: now)
+        let activity = friendActivity
+        friends.tick(settings: settings.friends, activity: activity, now: now) { friendStatus(activity) }
+    }
+
+    private var friendActivity: FriendActivity {
+        guard engine.isRunning else { return .idle }
+        switch engine.phase {
+        case .focus: return nudgeStage >= .callout ? .distracted : .focusing
+        case .shortBreak, .longBreak: return .onBreak
+        }
     }
 
     /// What friends see: whether you're focusing, today's focus time and today's focus score. Nothing else.
-    private func friendStatus(at now: Date) -> FriendStatus {
-        let activity: FriendActivity
-        if engine.isRunning {
-            switch engine.phase {
-            case .focus: activity = nudgeStage >= .callout ? .distracted : .focusing
-            case .shortBreak, .longBreak: activity = .onBreak
-            }
-        } else {
-            activity = .idle
-        }
+    /// Reads the whole history, so it's built only when an update is about to be sent.
+    private func friendStatus(_ activity: FriendActivity) -> FriendStatus {
         let today = todayBreakdown
         return FriendStatus(
             activity: activity,

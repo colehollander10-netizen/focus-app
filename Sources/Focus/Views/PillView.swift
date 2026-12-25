@@ -21,9 +21,7 @@ struct PillView: View {
             Text(TimeText.clock(model.remaining))
                 .font(.system(size: 15, weight: .semibold).monospacedDigit())
                 .foregroundStyle(engine.isPaused ? Theme.paused : Theme.primaryText)
-                .contentTransition(.numericText(value: model.remaining.rounded(.up)))
                 .modifier(CountdownInteraction())
-                .animation(.snappy(duration: 0.25), value: TimeText.displaySeconds(model.remaining))
 
             if !compact {
                 if model.showLastMinute {

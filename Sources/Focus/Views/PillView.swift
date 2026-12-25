@@ -73,17 +73,17 @@ struct PillView: View {
             palette: model.settings.comfort.palette)
         .overlay {
             if !engine.isIdle && !model.settings.comfort.compact {
-                let ring = Capsule().inset(by: 1).trim(from: 0, to: model.showCompletion ? 1 : model.progress)
-                    .stroke((model.showCompletion ? Theme.focusGreen : model.accent).opacity(0.65),
-                            style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                    .animation(Theme.spring, value: model.progress)
-                    .allowsHitTesting(false)
+                let progress = model.showCompletion ? 1 : model.progress
+                let color = (model.showCompletion ? Theme.focusGreen : model.accent).opacity(0.65)
                 if engine.isPaused && !reduceMotion {
-                    ring.phaseAnimator([false, true]) { view, dim in
-                        view.opacity(dim ? 0.35 : 1)
-                    } animation: { _ in .easeInOut(duration: 2) }
+                    PausedRing(progress: progress, color: color)
+                        .animation(Theme.spring, value: model.progress)
+                        .allowsHitTesting(false)
                 } else {
-                    ring
+                    Capsule().inset(by: 1).trim(from: 0, to: progress)
+                        .stroke(color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                        .animation(Theme.spring, value: model.progress)
+                        .allowsHitTesting(false)
                 }
             }
         }

@@ -147,9 +147,7 @@ struct ExpandedPanelView: View {
             .lineLimit(1)
             .minimumScaleFactor(0.75)
             .kerning(-0.5)
-            .contentTransition(.numericText(value: model.remaining.rounded(.up)))
             .modifier(CountdownInteraction())
-            .animation(.snappy(duration: 0.3), value: TimeText.displaySeconds(model.remaining))
             .opacity(engine.isPaused ? 0.78 : 1)
 
             Spacer(minLength: 12)

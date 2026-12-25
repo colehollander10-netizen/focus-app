@@ -900,11 +900,12 @@ final class AppModel: NSObject, ObservableObject {
             } else {
                 recovery = nil
             }
-        }
-        let events = engine.tick(at: now)
-        if !events.isEmpty {
-            handle(events, now: now)
-            commit(now)
+            // Only touch the engine when a phase is due: any mutating call publishes, even one that changes nothing.
+            let events = engine.tick(at: now)
+            if !events.isEmpty {
+                handle(events, now: now)
+                commit(now)
+            }
         }
         if now.timeIntervalSince(lastSampleAt) >= 0.95 {
             lastSampleAt = now

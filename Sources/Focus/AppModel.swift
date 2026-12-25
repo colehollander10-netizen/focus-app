@@ -185,7 +185,9 @@ final class AppModel: NSObject, ObservableObject {
     @Published private(set) var history: [RoundRecord]
 
     // UI
-    @Published var isExpanded = false
+    /// `$isExpanded` emits before the new value is stored, and the window controller resizes and redraws the
+    /// window right then, still showing the old state. Ask views to update again once the value is in place.
+    @Published var isExpanded = false { didSet { if oldValue != isExpanded { objectWillChange.send() } } }
     /// False when a script or link opens the panel: it then must not take keyboard focus
     /// from the app you're typing in (Space would start or pause the timer).
     var panelTakesFocus = true
